@@ -698,6 +698,9 @@ class SubscriptionManager:
     def list_all(self) -> list[SubscriptionInfo]:
         return list(self._subs.values())
 
+    def checking(self) -> bool:
+        return bool(self._checks_in_flight)
+
     def get(self, sub_id: str) -> Optional[SubscriptionInfo]:
         return self._subs.get(sub_id)
 
@@ -705,7 +708,7 @@ class SubscriptionManager:
         if self._loop_task is not None and not self._loop_task.done():
             return
         # bg_tasks.create_task already logs unexpected task failures with the name.
-        self._loop_task = bg_tasks.create_task(self._periodic_loop(), name="subscription_loop")
+        self._loop_task = bg_tasks.create_task(self._periodic_loop(), name="subscription_loop", daemon=True)
 
     async def _periodic_loop(self) -> None:
         while True:

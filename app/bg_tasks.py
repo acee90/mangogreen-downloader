@@ -3,9 +3,10 @@ import logging
 
 log = logging.getLogger("bg_tasks")
 _TASKS: set[asyncio.Task] = set()
+_DAEMONS: set[asyncio.Task] = set()
 
 
-def create_task(coro, *, name: str | None = None) -> asyncio.Task:
+def create_task(coro, *, name: str | None = None, daemon: bool = False) -> asyncio.Task:
     """create_task that keeps a strong reference and logs unexpected failures.
 
     A bare ``asyncio.create_task(...)`` is only weakly referenced by the event
@@ -15,12 +16,18 @@ def create_task(coro, *, name: str | None = None) -> asyncio.Task:
     failures.
     """
     task = asyncio.get_running_loop().create_task(coro, name=name)
-    _TASKS.add(task)
+    registry = _DAEMONS if daemon else _TASKS
+    registry.add(task)
 
     def _done(t: asyncio.Task) -> None:
-        _TASKS.discard(t)
+        registry.discard(t)
         if not t.cancelled() and t.exception() is not None:
             log.error("Background task %s failed", t.get_name(), exc_info=t.exception())
 
     task.add_done_callback(_done)
     return task
+
+
+def has_work() -> bool:
+    """Include finite jobs such as queue restoration, final writes and delayed cleanup."""
+    return any(not task.done() for task in _TASKS)

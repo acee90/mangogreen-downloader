@@ -53,3 +53,16 @@ Thumbs.db
 
 __pycache__
 .venv
+
+# Local secrets & agent workspace
+.env
+.env.*
+.agents/
+
+# Rust / Tauri build artifacts
+rust-engine/target/
+desktop-tauri/target/
+
+# Firefox extension packaged artifacts
+extension-firefox/*.zip
+extension-firefox/web-ext-artifacts/

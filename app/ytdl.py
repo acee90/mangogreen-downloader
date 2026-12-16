@@ -1517,6 +1517,9 @@ class DownloadQueue:
         self._add_generation += 1
         log.info('Playlist add operation canceled by user')
 
+    def has_work(self):
+        return bool(self._adds_in_flight) or not self.queue.empty() or not self.pending.empty()
+
     async def __import_queue(self):
         for k, v in self.queue.saved_items():
             await self.__import_saved(v, True)
@@ -1548,7 +1551,7 @@ class DownloadQueue:
         if self._live_monitor_task is not None and not self._live_monitor_task.done():
             return
         # bg_tasks.create_task already logs unexpected task failures with the name.
-        self._live_monitor_task = bg_tasks.create_task(self._live_monitor_loop(), name="live_monitor")
+        self._live_monitor_task = bg_tasks.create_task(self._live_monitor_loop(), name="live_monitor", daemon=True)
 
     def _register_scheduled(self, download: Download) -> None:
         self._scheduled_probe_at[download.info.url] = 0

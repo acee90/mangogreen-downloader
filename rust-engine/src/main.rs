@@ -1,0 +1,45 @@
+mod downloader;
+mod hls;
+mod models;
+mod server;
+
+use models::{AppState, Config};
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+
+    let config = Config::from_env();
+    if let Err(e) = tokio::fs::create_dir_all(&config.download_dir).await {
+        tracing::error!("Failed to create DOWNLOAD_DIR: {e}");
+    }
+    if let Err(e) = tokio::fs::create_dir_all(&config.state_dir).await {
+        tracing::error!("Failed to create STATE_DIR: {e}");
+    }
+
+    let bind_addr = format!("{}:{}", config.host, config.port);
+    tracing::info!(
+        "Starting metube-rust-engine on http://{} (DOWNLOAD_DIR={}, HLS_CONCURRENCY={})",
+        bind_addr,
+        config.download_dir.display(),
+        config.hls_concurrency
+    );
+
+    let state = AppState::new(config);
+    let app = server::build_router(state);
+
+    let listener = tokio::net::TcpListener::bind(&bind_addr)
+        .await
+        .expect("failed to bind address");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("server error");
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("Shutting down metube-rust-engine");
+}

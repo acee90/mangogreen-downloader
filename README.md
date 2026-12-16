@@ -1,69 +1,127 @@
-# Video Downloader (MeTube + Rust Engine + Desktop + Firefox Extension)
+<div align="center">
 
-> Based on [alexta69/metube](https://github.com/alexta69/metube). This repository extends MeTube with a lightweight Rust HLS/MP4 download engine, a Tauri desktop app, and a Firefox media sniffer sidebar extension.
+# 🎬 Video Downloader
 
-## Added Components
+**브라우저 미디어 스니퍼 · 순수 Rust HLS 다운로드 엔진 · Tauri 데스크톱 앱**
 
-| Directory / File | Description |
+[alexta69/metube](https://github.com/alexta69/metube)를 기반으로, 웹페이지에서 재생 중인 스트림을 즉시 감지해 로컬에서 빠르고 안정적으로 저장할 수 있도록 확장한 개인용 올인원 비디오 다운로더입니다.
+
+<p>
+  <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Axum%20%2B%20Reqwest-orange?style=flat-square" alt="Rust Engine" />
+  <img src="https://img.shields.io/badge/Desktop-Tauri-24C8DB?style=flat-square" alt="Tauri" />
+  <img src="https://img.shields.io/badge/Extension-Firefox%20MV2-FF7139?style=flat-square" alt="Firefox Extension" />
+  <img src="https://img.shields.io/badge/Secrets-Infisical-7C3AED?style=flat-square" alt="Infisical" />
+</p>
+
+[핵심 기능](#-핵심-기능) · [동작 구조](#-동작-구조) · [구성 요소](#-구성-요소) · [빠른 시작](#-빠른-시작) · [비밀키 관리](#-비밀키-관리-infisical)
+
+</div>
+
+---
+
+## ✨ 핵심 기능
+
+| 기능 | 설명 |
 | :--- | :--- |
-| `rust-engine/` | Pure-Rust (`tokio` + `axum` + `reqwest` + `ffmpeg`) HLS (`.m3u8`) and direct stream downloader compatible with MeTube HTTP API (`127.0.0.1:8081`). Uses HTTP/1.1 title-case headers for CDN/Cloudflare compatibility and forwards `Referer` / `Origin` / `Cookie` / `User-Agent`. |
-| `desktop-tauri/` | Tauri desktop wrapper & system tray app (`metube-desktop`) that manages the local engine lifecycle. |
-| `extension-firefox/` | Firefox MV2 sidebar extension (`MeTube Media Sniffer`) that detects HLS/DASH/video/audio streams, generates thumbnails, and sends streams + request headers to the local engine. |
-| `tray/` & `native-host/` | Desktop launcher (`tray/metube_app.sh`), Python tray fallback, and Firefox Native Messaging host (`org.metube.engine`). |
-| `install-desktop-app.sh` | Registers `~/.local/share/applications/metube.desktop` and Firefox Native Messaging host manifest. |
+| **🔍 실시간 스트림 스니핑** | Firefox 사이드바(`MeTube Media Sniffer`)가 탭에서 재생 중인 HLS(`.m3u8`), DASH(`.mpd`), MP4/WebM, 오디오 스트림을 자동 감지합니다. |
+| **🖼️ 썸네일 & 메타데이터 미리보기** | 감지된 스트림의 썸네일, 해상도, 재생 시간, 용량 및 전달될 헤더(`Referer`, `Cookie`, `Auth`)를 사이드바에서 바로 확인합니다. |
+| **⚡ 초경량 Rust HLS 엔진** | Python/`yt-dlp` 없이 `tokio` + `reqwest` + `ffmpeg`만으로 동작하며, 멀티스레드 세그먼트 병렬 다운로드, AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 무손실 병합을 지원합니다. |
+| **🛡️ 헤더 자동 전달 & CDN 호환** | 브라우저 요청의 `Referer`, `Origin`, `Cookie`, `User-Agent`, `Authorization`을 엔진에 전달하며, HTTP/1.1 Title-Case 헤더 직렬화로 Cloudflare 등 CDN 차단을 회피합니다. |
+| **🖥️ 네이티브 데스크톱 통합** | Tauri 데스크톱 앱(`metube-desktop`), 시스템 트레이, Firefox Native Messaging 연동을 통해 브라우저에서 클릭 시 백그라운드 엔진을 자동 기동합니다. |
 
-### Local Build & Setup
+---
 
-```bash
-# 1. Build Rust download engine
-cd rust-engine && cargo build --release
+## 🔄 동작 구조
 
-# 2. Build Tauri desktop app (optional)
-cd ../desktop-tauri && cargo build --release
-
-# 3. Register desktop entry & Firefox native messaging
-cd .. && ./install-desktop-app.sh
+```mermaid
+flowchart LR
+  FF["Firefox 브라우저\n(MeTube Media Sniffer)"] -->|"스트림 감지 + 헤더 추출"| NM["Native Messaging\n(org.metube.engine)"]
+  NM -->|"미실행 시 자동 기동"| RE["Rust 다운로드 엔진\n(127.0.0.1:8081)"]
+  FF -->|"POST /add (URL + Headers)"| RE
+  RE -->|"병렬 세그먼트 수신 & 복호화"| FFmpeg["ffmpeg 무손실 병합"]
+  FFmpeg -->|"MP4 / M4A 저장"| DL["~/Downloads/metube"]
+  DT["Tauri 데스크톱 / 트레이\n(metube-desktop)"] --- RE
 ```
 
-To run the Rust engine standalone:
+---
 
+## 📦 구성 요소
+
+| 경로 | 역할 |
+| :--- | :--- |
+| [`rust-engine/`](rust-engine) | 순수 Rust(`axum` + `tokio` + `reqwest`) 기반 HLS/직접 스트림 다운로드 엔진 및 내장 웹 GUI (`127.0.0.1:8081`) |
+| [`desktop-tauri/`](desktop-tauri) | 로컬 엔진 수명 주기와 시스템 트레이를 관리하는 Tauri 데스크톱 앱 (`metube-desktop`) |
+| [`extension-firefox/`](extension-firefox) | Firefox 사이드바 미디어 스니퍼 확장(`manifest.json` MV2) 및 AMO 서명/배포 스크립트(`release-amo.sh`) |
+| [`tray/`](tray) · [`native-host/`](native-host) | 데스크톱 런처(`tray/metube_app.sh`), Python 트레이, Firefox Native Messaging 호스트(`metube_native_host.py`) |
+| [`install-desktop-app.sh`](install-desktop-app.sh) | `~/.local/share/applications/metube.desktop` 및 Firefox Native Messaging 매니페스트 등록 스크립트 |
+| [`app/`](app) · [`ui/`](ui) | 업스트림 MeTube(`alexta69/metube`) Python/Angular 원본 및 데스크톱 서비스 연동 수정분 |
+
+---
+
+## 🚀 빠른 시작
+
+### 1. Rust 다운로드 엔진 빌드
+```bash
+cd rust-engine
+cargo build --release
+```
+
+### 2. Tauri 데스크톱 앱 빌드 (선택)
+```bash
+cd desktop-tauri
+cargo build --release
+```
+
+### 3. 데스크톱 앱 & Firefox Native Messaging 등록
+```bash
+./install-desktop-app.sh
+```
+
+### 4. 단독 실행 (웹 GUI / API)
 ```bash
 ./rust-engine/start-rust-engine.sh
 ```
+실행 후 `http://127.0.0.1:8081` 또는 Firefox 사이드바(`Alt+Shift+M`)에서 바로 사용할 수 있습니다.
 
-### Secrets (`.env` / Infisical)
+---
 
-AMO signing credentials (`FIREFOX_JWT_ISSUER`, `FIREFOX_JWT_SECRET`) are excluded from Git and stored in **Infisical** under the `video-downloader` project (`dev` environment).
+## ⚙️ Rust 엔진 주요 환경 변수
+
+| 변수 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `HOST` | `127.0.0.1` | 엔진 바인딩 호스트 |
+| `PORT` | `8081` | 엔진 리스닝 포트 |
+| `DOWNLOAD_DIR` | `~/Downloads/metube` | 다운로드 파일 저장 경로 |
+| `STATE_DIR` | `$DOWNLOAD_DIR/.metube` | 기록(`rust_history.json`)·설정(`rust_settings.json`)·임시 세그먼트 경로 |
+| `MAX_CONCURRENT_DOWNLOADS` | `3` | 동시 다운로드 작업 수 (`1`~`10`) |
+| `HLS_CONCURRENCY` | `8` | HLS 세그먼트 병렬 다운로드 스레드 수 (`1`~`32`) |
+| `CORS_ALLOWED_ORIGINS` | `*` | 허용할 CORS Origin 목록 |
+
+---
+
+## 🔐 비밀키 관리 (Infisical)
+
+Firefox AMO 서명용 자격 증명(`FIREFOX_JWT_ISSUER`, `FIREFOX_JWT_SECRET`)은 `.gitignore`로 Git 추적에서 제외되어 있으며, **Infisical**의 `video-downloader` 프로젝트(`dev` 환경)에서 관리합니다.
 
 ```bash
-# Example: run AMO release script with secrets injected by Infisical
+# Infisical로 비밀키를 주입해 AMO 릴리스 스크립트 실행
 infisical run --env=dev -- ./extension-firefox/release-amo.sh
 ```
 
 ---
 
-# MeTube (Upstream Reference)
+## 📚 업스트림 MeTube 참고 문서 (원본)
 
-![Build Status](https://github.com/alexta69/metube/actions/workflows/main.yml/badge.svg)
-![Docker Pulls](https://img.shields.io/docker/pulls/alexta69/metube.svg)
+이 저장소는 [`alexta69/metube`](https://github.com/alexta69/metube)를 `upstream`으로 두고 있습니다. Docker 기반 원본 MeTube 실행 및 전체 `yt-dlp` 환경 변수 레퍼런스는 아래 접힌 영역에서 확인할 수 있습니다.
 
-MeTube is a self-hosted web UI for [yt-dlp](https://github.com/yt-dlp/yt-dlp). Paste a link from YouTube or [hundreds of other sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), and it downloads to your server:
+<details>
+<summary>원본 MeTube (Docker / yt-dlp) 문서 펼치기</summary>
 
-* Video, audio, subtitles and thumbnails — from single videos, whole playlists or entire channels.
-* [Subscriptions](https://github.com/alexta69/metube/wiki/Subscriptions) to channels and playlists, which queue new uploads as they appear.
-* Per-download choices of quality, format and folder, plus server-wide [yt-dlp options and presets](https://github.com/alexta69/metube/wiki/yt-dlp-options).
-
-📖 **Guides, recipes and a troubleshooting FAQ live in the [wiki](https://github.com/alexta69/metube/wiki)** — many feature requests are already a recipe there, so check it before filing one.
-
-![screenshot1](https://github.com/alexta69/metube/raw/master/screenshot.gif?v=2)
-
-## Quick start
+### Quick start (Docker)
 
 ```bash
 docker run -d -p 8081:8081 -v /path/to/downloads:/downloads ghcr.io/alexta69/metube
 ```
-
-Or with Docker Compose:
 
 ```yaml
 services:
@@ -77,133 +135,30 @@ services:
       - /path/to/downloads:/downloads
 ```
 
-Then open `http://<host>:8081` in your browser. Images are multi-arch (amd64/arm64), and also published on Docker Hub as `alexta69/metube`.
-
-## Configuration
-
-MeTube is configured with environment variables: `-e NAME=value` on the `docker run` command line, or the `environment:` section in Compose. Defaults are the Docker image's; outside Docker, the directories default to the working directory.
-
 ### Runtime and permissions
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PUID` / `PGID` | `1000` | User and group MeTube runs as and writes files with. Legacy `UID`/`GID` also work. |
 | `UMASK` | `022` | Umask for the files MeTube creates. |
-| `CHOWN_DIRS` | `true` | Make `PUID:PGID` the owner of the download, state and temp directories at startup. With `false`, MeTube's user must already have access. |
+| `CHOWN_DIRS` | `true` | Make `PUID:PGID` the owner of the download, state and temp directories at startup. |
 | `LOGLEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` or `NONE`. |
 | `ENABLE_ACCESSLOG` | `false` | Log every HTTP request. |
 | `DEFAULT_THEME` | `auto` | UI theme: `light`, `dark`, or `auto` to follow the system. |
 
-### Downloads
+### Downloads & Directories
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `MAX_CONCURRENT_DOWNLOADS` | `3` | Downloads that run at once; the rest wait their turn. |
-| `DEFAULT_OPTION_PLAYLIST_ITEM_LIMIT` | `0` | Default for the **Items Limit** field: how many entries of a playlist or channel to download (`0` = all). |
-| `CLEAR_COMPLETED_AFTER` | `0` | Seconds before finished and failed downloads leave the Completed list (`0` = never). |
-| `DELETE_FILE_ON_TRASHCAN` | `false` | Also delete the file from disk when its entry is removed from Completed. `ask` prompts each time. |
-| `SUBSCRIPTION_DEFAULT_CHECK_INTERVAL` | `60` | Default minutes between checks of a [subscription](https://github.com/alexta69/metube/wiki/Subscriptions). |
-| `SUBSCRIPTION_SCAN_PLAYLIST_END` | `50` | Newest entries fetched each time a subscription is checked. |
-| `SUBSCRIPTION_MAX_SEEN_IDS` | `50000` | Video IDs remembered per subscription, to bound the state file's size. |
-
-### Directories
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
 | `DOWNLOAD_DIR` | `/downloads` | Where downloads are saved. |
-| `AUDIO_DOWNLOAD_DIR` | same as `DOWNLOAD_DIR` | Where audio-only downloads are saved, to keep them apart from video. |
-| `TEMP_DIR` | `/downloads` | Where files are written while downloading. An SSD or `tmpfs` is faster, but on a RAM disk interrupted downloads can't resume. |
+| `AUDIO_DOWNLOAD_DIR` | same as `DOWNLOAD_DIR` | Where audio-only downloads are saved. |
+| `TEMP_DIR` | `/downloads` | Where files are written while downloading. |
 | `STATE_DIR` | `/downloads/.metube` | Where MeTube keeps its queue, history, subscriptions and uploaded cookies. |
-| `CUSTOM_DIRS` | `true` | Show a **Download Folder** field under Advanced Options, to save into a subfolder of the download directory. |
-| `CREATE_CUSTOM_DIRS` | `true` | Let that field create folders that don't exist yet. |
-| `CUSTOM_DIRS_EXCLUDE_REGEX` | `(^\|/)[.@].*$` | Folders left out of the field's suggestions; the default hides names starting with `.` or `@`. Empty hides none. |
-| `DEFAULT_FOLDER` | | Folder the field starts with, relative to the download directory. Requires `CUSTOM_DIRS`. |
-| `DOWNLOAD_DIRS_INDEXABLE` | `false` | Serve browsable listings of the download directories. |
+| `YTDL_OPTIONS` | `{}` | Options for every download, as a JSON object. |
+| `ALLOW_YTDL_OPTIONS_OVERRIDES` | `false` | Show a field for per-download yt-dlp options in the UI. |
+| `CORS_ALLOWED_ORIGINS` | | Comma-separated origins allowed to call MeTube from other sites. |
 
-### File naming
+자세한 가이드는 [MeTube Wiki](https://github.com/alexta69/metube/wiki)를 참고하세요.
 
-Templates use [yt-dlp's output template syntax](https://github.com/yt-dlp/yt-dlp/blob/master/README.md#output-template). How MeTube applies them is explained in [Output templates](https://github.com/alexta69/metube/wiki/Output-templates).
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `OUTPUT_TEMPLATE` | `%(title)s.%(ext)s` | Filename for downloads. |
-| `OUTPUT_TEMPLATE_PLAYLIST` | `%(playlist_title)s/%(title)s.%(ext)s` | Filename for items added from a playlist. Empty means `OUTPUT_TEMPLATE`. |
-| `OUTPUT_TEMPLATE_CHANNEL` | `%(channel)s/%(title)s.%(ext)s` | Filename for items added from a channel. Empty means `OUTPUT_TEMPLATE`. |
-| `OUTPUT_TEMPLATE_CHAPTER` | `%(title)s - %(section_number)02d - %(section_title)s.%(ext)s` | Default filename for each chapter when **Split by chapters** is on. |
-
-### yt-dlp
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `YTDL_OPTIONS` | `{}` | Options for every download, as a JSON object — see [yt-dlp options](#yt-dlp-options). |
-| `YTDL_OPTIONS_FILE` | | Path to a JSON file of such options. Reloaded when it changes; wins over `YTDL_OPTIONS` for the same key. |
-| `YTDL_OPTIONS_PRESETS` | `{}` | Named option bundles, picked per download in the UI. |
-| `YTDL_OPTIONS_PRESETS_FILE` | | Path to a JSON file of presets. Reloaded when it changes; wins over `YTDL_OPTIONS_PRESETS` for the same name. |
-| `ALLOW_YTDL_OPTIONS_OVERRIDES` | `false` | Show a field for per-download yt-dlp options in the UI. Trusted users only: it allows running commands in the container. |
-| `YTDL_NIGHTLY_UPDATE_TIME` | | Use [nightly yt-dlp builds](https://github.com/yt-dlp/yt-dlp-nightly-builds), upgrading and restarting daily at this time (`HH:MM`, 24-hour). |
-
-### Web server and network
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `HOST` | `0.0.0.0` | Address to listen on. The default is every IPv4 interface; `*` (or empty) adds IPv6; `::` is IPv6 only. |
-| `PORT` | `8081` | Port to listen on. |
-| `URL_PREFIX` | `/` | Base path, for serving MeTube under a subpath of a [reverse proxy](https://github.com/alexta69/metube/wiki/Reverse-proxy-configurations). |
-| `HTTPS` | `false` | Serve HTTPS directly, using `CERTFILE` and `KEYFILE`. |
-| `CERTFILE` / `KEYFILE` | | Paths to the HTTPS certificate and key. |
-| `PUBLIC_HOST_URL` | `download/` | Base URL for the links to completed files. The default is relative to MeTube itself; set a full URL if the files are served from elsewhere. |
-| `PUBLIC_HOST_AUDIO_URL` | `audio_download/` | The same, for audio downloads. |
-| `CORS_ALLOWED_ORIGINS` | | Comma-separated origins allowed to call MeTube from other sites, as [browser extensions and bookmarklets](https://github.com/alexta69/metube/wiki/Sending-links-to-MeTube) do. `*` allows any site, so prefer naming them. |
-| `ALLOW_PRIVATE_ADDRESSES` | `false` | Allow URLs on private and internal addresses, turning off SSRF protection. Needed for Fake-IP proxy clients, not for ordinary proxies — [details](https://github.com/alexta69/metube/wiki/Troubleshooting-FAQ#refusing-to-fetch-internal-host-proxies-and-vpns). |
-| `ROBOTS_TXT` | | Path to a `robots.txt` file to serve, mounted into the container. |
-
-## yt-dlp options
-
-yt-dlp options are JSON objects keyed by yt-dlp's [API option names](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/YoutubeDL.py#L224), which differ from its command-line flags ([converter](https://github.com/yt-dlp/yt-dlp/blob/master/devscripts/cli_to_api.py)). They apply at three levels, and for an option set at more than one, the more specific level wins:
-
-1. **Global** — `YTDL_OPTIONS` and `YTDL_OPTIONS_FILE`, for every download.
-2. **Presets** — `YTDL_OPTIONS_PRESETS` and `YTDL_OPTIONS_PRESETS_FILE`, picked per download under **Advanced Options**.
-3. **Overrides** — typed into the UI for a single download, when `ALLOW_YTDL_OPTIONS_OVERRIDES` is on.
-
-```yaml
-environment:
-  - 'YTDL_OPTIONS={"writesubtitles": true, "subtitleslangs": ["en", "de"], "updatetime": false}'
-```
-
-The [yt-dlp options guide](https://github.com/alexta69/metube/wiki/yt-dlp-options) covers presets, overrides and option files in detail, and the [YTDL_OPTIONS Cookbook](https://github.com/alexta69/metube/wiki/YTDL_OPTIONS-Cookbook) has ready-made recipes.
-
-## Guides
-
-The [wiki](https://github.com/alexta69/metube/wiki) covers everything beyond the reference above:
-
-* [Subscriptions](https://github.com/alexta69/metube/wiki/Subscriptions) — download new uploads from channels and playlists automatically.
-* [yt-dlp options](https://github.com/alexta69/metube/wiki/yt-dlp-options) and the [YTDL_OPTIONS Cookbook](https://github.com/alexta69/metube/wiki/YTDL_OPTIONS-Cookbook) — notifications, embedded metadata, subtitles and more.
-* [Output templates](https://github.com/alexta69/metube/wiki/Output-templates) and the [OUTPUT_TEMPLATE Cookbook](https://github.com/alexta69/metube/wiki/OUTPUT_TEMPLATE-Cookbook) — how files are named and sorted into folders.
-* [Using browser cookies](https://github.com/alexta69/metube/wiki/Using-browser-cookies) — for private, age-restricted and "confirm you're not a bot" videos.
-* [Sending links to MeTube](https://github.com/alexta69/metube/wiki/Sending-links-to-MeTube) — browser extensions, bookmarklets, iOS, Android and Windows apps, Raycast.
-* [HTTPS and reverse proxies](https://github.com/alexta69/metube/wiki/Reverse-proxy-configurations) — NGINX, Apache, Caddy and swag examples, and adding authentication.
-* [Hardware-accelerated transcoding](https://github.com/alexta69/metube/wiki/Hardware-accelerated-transcoding) — re-encode downloads on an Intel or AMD GPU.
-* [yt-dlp plugins](https://github.com/alexta69/metube/wiki/yt-dlp-plugins) — extend yt-dlp, e.g. to accept links from Invidious or Piped.
-* [Troubleshooting FAQ](https://github.com/alexta69/metube/wiki/Troubleshooting-FAQ) — common problems and how to diagnose them.
-
-## Keeping yt-dlp up to date
-
-Sites change constantly, and yt-dlp keeps up with frequent releases. A new MeTube image is published automatically for every yt-dlp stable release, so keep your container updated — [watchtower](https://github.com/nicholas-fedor/watchtower) can do it for you. To follow yt-dlp's nightly builds instead, set `YTDL_NIGHTLY_UPDATE_TIME`.
-
-## Troubleshooting and support
-
-MeTube is only a UI for yt-dlp, so most download failures are yt-dlp's. Reproduce them with yt-dlp inside the container, and once a set of options works there, carry it over to `YTDL_OPTIONS`:
-
-```bash
-docker exec -ti metube sh
-cd /downloads
-yt-dlp <url>
-```
-
-The [Troubleshooting FAQ](https://github.com/alexta69/metube/wiki/Troubleshooting-FAQ) covers common problems. Ask questions in [Discussions](https://github.com/alexta69/metube/discussions/categories/q-a); [issues](https://github.com/alexta69/metube/issues) are for bugs in MeTube itself.
-
-## Scope and contributing
-
-MeTube's scope is deliberately narrow: it downloads well, and stops once the file is written. Tagging and library organization belong to dedicated tools — point [beets](https://beets.io) (headless, scriptable), [MusicBrainz Picard](https://picard.musicbrainz.org) (GUI, acoustic fingerprinting) or [Lidarr](https://lidarr.audio) (full library manager) at your `AUDIO_DOWNLOAD_DIR`.
-
-Feature requests that fit this scope are welcome, and so are pull requests — for a change that isn't obvious, start a discussion first. [CONTRIBUTING.md](https://github.com/alexta69/metube/blob/master/CONTRIBUTING.md) has the scope policy and how to build and run MeTube locally.
+</details>

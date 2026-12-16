@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>MeTube Media Sniffer</title>
+  <link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.svg" alt="" class="brand-icon">
+      <span class="brand-title">MeTube Sniffer</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="healthBadge" class="health-badge">확인 중…</span>
+      <button id="clearBtn" type="button" class="icon-btn" title="감지 목록 비우기">초기화</button>
+      <button id="settingsBtn" type="button" class="icon-btn" aria-controls="settingsDrawer" aria-expanded="false" title="설정 열기/닫기">설정</button>
+    </div>
+  </header>
+
+  <section id="settingsDrawer" class="settings-drawer hidden">
+    <div class="field">
+      <label for="serverUrlInput">MeTube 서버 주소</label>
+      <div class="inline-group">
+        <input id="serverUrlInput" type="url" placeholder="http://127.0.0.1:8081">
+        <button id="checkHealthBtn" type="button" class="btn btn-secondary">연결 확인</button>
+      </div>
+    </div>
+
+    <fieldset id="localEngineSettings" class="local-engine-settings hidden" disabled>
+      <legend>로컬 엔진</legend>
+      <div class="field">
+        <label for="engineLimit">최대 동시 다운로드 (다음 시작부터)</label>
+        <select id="engineLimit"></select>
+      </div>
+      <label class="checkbox-row">
+        <input id="engineAutoShutdown" type="checkbox">
+        <span>다운로드 완료 후 자동 종료</span>
+      </label>
+      <p id="engineSettingsStatus" class="hint" role="status"></p>
+    </fieldset>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="qualitySelect">화질</label>
+        <select id="qualitySelect">
+          <option value="best">최고 화질 (best)</option>
+          <option value="1080">1080p</option>
+          <option value="720">720p</option>
+          <option value="480">480p</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="formatSelect">포맷</label>
+        <select id="formatSelect">
+          <option value="any">자동 (any)</option>
+          <option value="mp4">MP4</option>
+        </select>
+      </div>
+    </div>
+
+    <label class="checkbox-row">
+      <input id="prefixCheckbox" type="checkbox">
+      <span>파일명에 페이지 제목 붙이기</span>
+    </label>
+
+    <label class="checkbox-row">
+      <input id="autoThumbnailsCheckbox" type="checkbox">
+      <span>자동 썸네일 추출</span>
+    </label>
+
+    <div class="field">
+      <label for="originInput">확장 Origin (CORS_ALLOWED_ORIGINS용)</label>
+      <div class="inline-group">
+        <input id="originInput" type="text" readonly>
+        <button id="copyOriginBtn" type="button" class="btn btn-secondary">복사</button>
+      </div>
+      <p class="hint">로컬 엔진을 설치할 때 이 주소를 사용하세요. 다른 MeTube 서버를 쓰면 서버의 <code>CORS_ALLOWED_ORIGINS</code>에 등록하세요.</p>
+    </div>
+  </section>
+
+  <div id="alertBox" class="alert-box hidden"></div>
+
+  <nav class="view-tabs" aria-label="보기 전환">
+    <button id="tabSnifferBtn" type="button" class="view-tab active" aria-controls="mediaList" aria-pressed="true">감지된 영상 (0)</button>
+    <button id="tabDownloadsBtn" type="button" class="view-tab" aria-controls="downloadsView" aria-pressed="false">다운로드 현황 (0)</button>
+  </nav>
+
+  <main id="mediaList" class="media-list"></main>
+  <section id="downloadsView" class="downloads-view hidden"></section>
+
+  <footer class="footer">
+    <span id="tabSummary" class="tab-summary"></span>
+    <button id="openMeTubeBtn" type="button" class="link-btn">MeTube 웹 UI 열기 ↗</button>
+  </footer>
+
+  <script src="vendor/hls.light.min.js"></script>
+  <script src="media_matcher.js"></script>
+  <script src="sidebar.js"></script>
+</body>
+</html>

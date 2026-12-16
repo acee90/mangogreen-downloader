@@ -4,6 +4,7 @@
 import os
 import sys
 import asyncio
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from aiohttp import web
@@ -30,6 +31,7 @@ log = logging.getLogger('main')
 
 _NIGHTLY_TIME_RE = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
 _RESTART_FOR_UPDATE = False
+NIGHTLY_RESTART = web.AppKey("nightly_restart", Callable)
 
 def _request_graceful_exit() -> None:
     raise GracefulExit()
@@ -830,8 +832,7 @@ async def _subscription_loop_startup(app):
 app.on_startup.append(_subscription_loop_startup)
 
 
-async def _schedule_nightly_update() -> None:
-    global _RESTART_FOR_UPDATE
+async def _schedule_nightly_update(request_restart) -> None:
     time_hhmm = config.YTDL_NIGHTLY_UPDATE_TIME
     if not time_hhmm:
         return
@@ -839,12 +840,18 @@ async def _schedule_nightly_update() -> None:
     log.info('Next yt-dlp nightly update in %.0f seconds (at %s local time)', delay, time_hhmm)
     await asyncio.sleep(delay)
     log.info('Scheduled yt-dlp nightly update: requesting restart')
+    request_restart()
+
+
+def _restart_for_nightly_update():
+    global _RESTART_FOR_UPDATE
     _RESTART_FOR_UPDATE = True
     asyncio.get_running_loop().call_soon(_request_graceful_exit)
 
 
 async def _start_nightly_update_schedule(app):
-    bg_tasks.create_task(_schedule_nightly_update(), name="nightly_update_schedule")
+    restart = app.get(NIGHTLY_RESTART, _restart_for_nightly_update)
+    bg_tasks.create_task(_schedule_nightly_update(restart), name="nightly_update_schedule", daemon=True)
 
 
 app.on_startup.append(_start_nightly_update_schedule)
@@ -908,7 +915,7 @@ async def _reload_ytdl_options() -> None:
 
 async def watch_files():
     log.info(f'Starting Watch File: {config.YTDL_OPTIONS_FILE}')
-    bg_tasks.create_task(_watch_options_file(_reload_ytdl_options), name="watch_ytdl_options_file")
+    bg_tasks.create_task(_watch_options_file(_reload_ytdl_options), name="watch_ytdl_options_file", daemon=True)
 
 async def _watch_files_startup(app):
     await watch_files()
@@ -1600,12 +1607,12 @@ def isAccessLogEnabled():
     else:
         return None
 
-if __name__ == '__main__':
+def run(*, sock=None, shutdown_timeout=60):
+    """Serve MeTube, optionally on a listener already reserved by the desktop service."""
     logging.getLogger().setLevel(parseLogLevel(config.LOGLEVEL) or logging.INFO)
     # An empty HOST binds every interface on both stacks; print the '*' spelling
     # that selects it rather than a bare ':8081'.
     log.info(f"Listening on {config.HOST or '*'}:{config.PORT}")
-
 
     # Auto-detect cookie file on startup
     if os.path.exists(COOKIES_PATH):
@@ -1613,11 +1620,16 @@ if __name__ == '__main__':
         config.set_runtime_override('cookiefile', COOKIES_PATH)
         log.info(f'Cookie file detected at {COOKIES_PATH}')
 
+    ssl_context = None
     if config.HTTPS:
         ssl_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         ssl_context.load_cert_chain(certfile=config.CERTFILE, keyfile=config.KEYFILE)
-        web.run_app(app, host=config.HOST, port=config.PORT, ssl_context=ssl_context, access_log=isAccessLogEnabled())
-    else:
-        web.run_app(app, host=config.HOST, port=config.PORT, access_log=isAccessLogEnabled())
+    bind = {'sock': sock} if sock is not None else {'host': config.HOST, 'port': config.PORT}
+    web.run_app(app, **bind, ssl_context=ssl_context, access_log=isAccessLogEnabled(),
+                shutdown_timeout=shutdown_timeout)
     if _RESTART_FOR_UPDATE:
         sys.exit(42)
+
+
+if __name__ == '__main__':
+    run()

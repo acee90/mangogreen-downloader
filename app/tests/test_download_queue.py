@@ -369,38 +369,47 @@ async def test_start_pending_moves_to_queue(dq_env):
 
 
 @pytest.mark.asyncio
-async def test_queued_download_is_not_offered_as_startable(dq_env):
+@pytest.mark.parametrize("limit", [1, 2])
+async def test_queued_download_is_not_offered_as_startable(dq_env, limit):
     """A download waiting on a MAX_CONCURRENT_DOWNLOADS slot used to sit at
     'pending', which is the status the UI draws a Start button for — but
     start_pending has nothing to do for an item already in the queue, so the
     button silently did nothing and still reported success (#1081).
     """
     notifier = AsyncMock()
-    dq_env.MAX_CONCURRENT_DOWNLOADS = 1
+    dq_env.MAX_CONCURRENT_DOWNLOADS = limit
     dq = DownloadQueue(dq_env, notifier)
-    released = asyncio.Event()
+    urls = [f"https://example.com/v{i}" for i in range(limit + 2)]
+    released = {url: asyncio.Event() for url in urls}
+    started = asyncio.Queue()
 
     def fake_extract(self, url, *_args, **_kwargs):
         return {"_type": "video", "id": url[-1], "title": f"Video {url[-1]}",
                 "url": url, "webpage_url": url}
 
     async def blocking_start(self, notifier_, executor=None):
-        await released.wait()
+        self.info.status = "downloading"
+        started.put_nowait(self.info.url)
+        await released[self.info.url].wait()
+        self.info.status = "finished"
 
-    first, second = "https://example.com/v1", "https://example.com/v2"
     with patch.object(DownloadQueue, "_DownloadQueue__extract_info", fake_extract), \
          patch("ytdl.Download.start", blocking_start), \
          patch("ytdl.Download.close", lambda self: None):
-        for url in (first, second):
+        for url in urls:
             await dq.add(url, DownloadOptions())
-        await asyncio.sleep(0)
+        for url in urls[:limit]:
+            assert await asyncio.wait_for(started.get(), 2) == url
+        for url in urls[limit:]:
+            assert dq.queue.get(url).info.status == "queued"
+            assert not dq.pending.exists(url)
 
-        # The first holds the only slot; the second is waiting behind it.
-        assert dq.queue.get(second).info.status == "queued"
-        assert not dq.pending.exists(second)
-
-        released.set()
-        # Let both finish and their state writes land before the fixture
+        released[urls[0]].set()
+        assert await asyncio.wait_for(started.get(), 2) == urls[limit]
+        assert dq.queue.get(urls[-1]).info.status == "queued"
+        for event in released.values():
+            event.set()
+        # Let all downloads finish and their state writes land before the fixture
         # deletes the state directory; returning straight away raced the
         # store's writer thread and failed teardown with "Directory not empty".
         for _ in range(200):

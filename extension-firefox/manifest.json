@@ -1,0 +1,64 @@
+{
+  "manifest_version": 2,
+  "name": "MeTube Media Sniffer",
+  "version": "0.5.1",
+  "description": "사이드바에서 재생 중인 동영상/오디오 스트림을 미리보고 로컬 MeTube 백그라운드 서버로 전송합니다.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "metube-sniffer@local",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity",
+          "websiteContent",
+          "websiteActivity",
+          "authenticationInfo"
+        ]
+      }
+    }
+  },
+  "icons": {
+    "48": "icon.svg",
+    "96": "icon.svg"
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "tabs",
+    "downloads",
+    "storage",
+    "nativeMessaging",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "media_matcher.js",
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "browser_action": {
+    "default_title": "MeTube Sniffer 사이드바 열기/닫기",
+    "default_icon": {
+      "48": "icon.svg",
+      "96": "icon.svg"
+    }
+  },
+  "sidebar_action": {
+    "default_title": "MeTube Media Sniffer",
+    "default_panel": "sidebar.html",
+    "default_icon": {
+      "48": "icon.svg",
+      "96": "icon.svg"
+    },
+    "open_at_install": true
+  },
+  "commands": {
+    "_execute_sidebar_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "MeTube Sniffer 사이드바 열기/닫기"
+    }
+  }
+}

@@ -1,4 +1,48 @@
-# MeTube
+# Video Downloader (MeTube + Rust Engine + Desktop + Firefox Extension)
+
+> Based on [alexta69/metube](https://github.com/alexta69/metube). This repository extends MeTube with a lightweight Rust HLS/MP4 download engine, a Tauri desktop app, and a Firefox media sniffer sidebar extension.
+
+## Added Components
+
+| Directory / File | Description |
+| :--- | :--- |
+| `rust-engine/` | Pure-Rust (`tokio` + `axum` + `reqwest` + `ffmpeg`) HLS (`.m3u8`) and direct stream downloader compatible with MeTube HTTP API (`127.0.0.1:8081`). Uses HTTP/1.1 title-case headers for CDN/Cloudflare compatibility and forwards `Referer` / `Origin` / `Cookie` / `User-Agent`. |
+| `desktop-tauri/` | Tauri desktop wrapper & system tray app (`metube-desktop`) that manages the local engine lifecycle. |
+| `extension-firefox/` | Firefox MV2 sidebar extension (`MeTube Media Sniffer`) that detects HLS/DASH/video/audio streams, generates thumbnails, and sends streams + request headers to the local engine. |
+| `tray/` & `native-host/` | Desktop launcher (`tray/metube_app.sh`), Python tray fallback, and Firefox Native Messaging host (`org.metube.engine`). |
+| `install-desktop-app.sh` | Registers `~/.local/share/applications/metube.desktop` and Firefox Native Messaging host manifest. |
+
+### Local Build & Setup
+
+```bash
+# 1. Build Rust download engine
+cd rust-engine && cargo build --release
+
+# 2. Build Tauri desktop app (optional)
+cd ../desktop-tauri && cargo build --release
+
+# 3. Register desktop entry & Firefox native messaging
+cd .. && ./install-desktop-app.sh
+```
+
+To run the Rust engine standalone:
+
+```bash
+./rust-engine/start-rust-engine.sh
+```
+
+### Secrets (`.env` / Infisical)
+
+AMO signing credentials (`FIREFOX_JWT_ISSUER`, `FIREFOX_JWT_SECRET`) are excluded from Git and stored in **Infisical** under the `video-downloader` project (`dev` environment).
+
+```bash
+# Example: run AMO release script with secrets injected by Infisical
+infisical run --env=dev -- ./extension-firefox/release-amo.sh
+```
+
+---
+
+# MeTube (Upstream Reference)
 
 ![Build Status](https://github.com/alexta69/metube/actions/workflows/main.yml/badge.svg)
 ![Docker Pulls](https://img.shields.io/docker/pulls/alexta69/metube.svg)

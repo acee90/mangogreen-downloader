@@ -1,8 +1,6 @@
 //! The supported websites, one file each.
 
 mod chzzk;
-mod kakao;
-mod naver;
 mod streamable;
 
 use regex::Regex;
@@ -10,12 +8,7 @@ use url::Url;
 
 use crate::Extractor;
 
-static SITES: &[&dyn Extractor] = &[
-    &chzzk::Chzzk,
-    &kakao::KakaoTv,
-    &naver::NaverTv,
-    &streamable::Streamable,
-];
+static SITES: &[&dyn Extractor] = &[&chzzk::Chzzk, &streamable::Streamable];
 
 /// The extractor for the URL, or `None` if the site is not supported.
 pub fn find(url: &Url) -> Option<&'static dyn Extractor> {
@@ -47,11 +40,6 @@ mod tests {
             "https://streamable.com/e/dnd1?autoplay=1",
             "https://chzzk.naver.com/video/1980",
             "https://chzzk.naver.com/live/c68b8ef525fb3d2fa146344d84991753",
-            "https://tv.kakao.com/channel/2671005/cliplink/301965083",
-            "https://play-tv.kakao.com/embed/player/cliplink/123@my?service=x",
-            "https://tv.naver.com/v/81652",
-            "http://m.tv.naver.com/v/81652",
-            "https://tv.naver.com/l/127062",
         ] {
             assert!(find(&parse(address)).is_some(), "{address}");
         }
@@ -60,7 +48,6 @@ mod tests {
             "https://notstreamable.com/dnd1",
             "https://example.com/?u=https://streamable.com/dnd1",
             "https://chzzk.naver.com/",
-            "https://tv.naver.com/",
             "https://news.naver.com/v/1",
         ] {
             assert!(find(&parse(address)).is_none(), "{address}");

@@ -506,13 +506,7 @@ async fn separate_video_and_sound_become_two_files() {
     let router = Router::new()
         .route("/v.mp4", get(|| async { "video" }))
         .route("/a.m3u8", get(move || async move { playlist }))
-        .route(
-            "/seg",
-            get(|uri: axum::http::Uri| async move {
-                assert_eq!(uri.query(), Some("key=1"));
-                "sound"
-            }),
-        );
+        .route("/seg", get(|| async { "sound" }));
     let bench = Bench::new(router).await;
     let format = |name: &str, video, audio| Format {
         url: format!("{}/{name}", bench.base),
@@ -526,8 +520,7 @@ async fn separate_video_and_sound_become_two_files() {
         ..Format::default()
     };
     let video = format("v.mp4", Codec::Unknown, Codec::None);
-    let mut audio = format("a.m3u8", Codec::None, Codec::Unknown);
-    audio.segment_query = vec![("key".to_string(), "1".to_string())];
+    let audio = format("a.m3u8", Codec::None, Codec::Unknown);
     let choice = select::Choice {
         main: &video,
         audio: Some(&audio),

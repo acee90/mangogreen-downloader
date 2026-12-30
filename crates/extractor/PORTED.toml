@@ -10,20 +10,6 @@ check = "https://chzzk.naver.com/video/1980"
 left_out = ["live broadcasts", "subtitles"]
 
 [[site]]
-name = "kakao"
-source = "yt_dlp/extractor/kakao.py"
-version = "2026.12.12"
-check = "https://tv.kakao.com/channel/2653210/cliplink/300103180"
-left_out = []
-
-[[site]]
-name = "naver"
-source = "yt_dlp/extractor/naver.py"
-version = "2026.12.12"
-check = "https://tv.naver.com/v/67838091"
-left_out = ["live broadcasts", "subtitles"]
-
-[[site]]
 name = "streamable"
 source = "yt_dlp/extractor/streamable.py"
 version = "2026.12.12"

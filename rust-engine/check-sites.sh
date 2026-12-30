@@ -19,7 +19,7 @@ work="$(mktemp -d)"
 HOST=127.0.0.1 PORT="$PORT" DOWNLOAD_DIR="$work" "$BIN" >"$work/engine.log" 2>&1 &
 engine=$!
 trap 'kill "$engine" 2>/dev/null || true; wait "$engine" 2>/dev/null || true; rm -rf "$work"' EXIT
-curl -fsS --noproxy '*' --retry 20 --retry-connrefused --retry-delay 1 "$API/version" >/dev/null
+curl -fs --noproxy '*' --retry 20 --retry-connrefused --retry-delay 1 "$API/version" >/dev/null
 
 failed=0
 while read -r name url; do

@@ -5,6 +5,7 @@
   const MAX_PENDING_REQUESTS = 500;
   const MAX_SENT_PAYLOADS = 50;
   const HEALTH_TIMEOUT_MS = 3000;
+  const ACTION_TIMEOUT_MS = 15000;
   const PREVIEW_TTL_MS = 10 * 60 * 1000;
 
   let currentSettings = Object.assign({}, MediaMatcher.DEFAULT_SETTINGS);
@@ -305,7 +306,7 @@
   });
 
   function connectionFailure(base, error, hasResponse) {
-    if (error?.name === 'AbortError') {
+    if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
       return { ok: false, code: 'TIMEOUT', error: '엔진 응답 시간이 초과되었습니다.' };
     }
     if (hasResponse) {
@@ -383,6 +384,7 @@
 
   async function submitPayload(base, payload) {
     let response;
+    let rawText;
     try {
       response = await engineFetch(base, 'add', {
         method: 'POST',
@@ -390,12 +392,13 @@
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
       });
+      rawText = await response.text();
     } catch (err) {
       return connectionFailure(base, err, Boolean(response));
     }
 
-    const rawText = await response.text();
     let parsed = null;
     try {
       parsed = JSON.parse(rawText);
@@ -546,6 +549,7 @@
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
       });
       rawText = await response.text();
     } catch (err) {

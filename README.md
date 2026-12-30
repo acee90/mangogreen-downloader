@@ -30,6 +30,8 @@
 - **macOS:** [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/)
 - **Windows:** [WSL2](https://learn.microsoft.com/windows/wsl/install)와 [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/). 아래 명령은 WSL 터미널에서 실행합니다.
 
+Docker Desktop은 설치한 뒤 한 번 실행하세요. Windows에서는 Docker Desktop의 **Settings → Resources → WSL integration**에서 쓰는 배포판(예: Ubuntu)도 켭니다.
+
 터미널에서 `docker compose version`을 입력해 버전이 나오면 준비가 끝난 것입니다. `git`도 필요합니다.
 
 ### 2. 내려받고 켜기
@@ -41,7 +43,9 @@ cd ~/mangogreen-downloader
 처음에는 내 컴퓨터에서 빌드하느라 5~15분 걸립니다. 끝나면 웹 화면 주소와 저장 폴더가 나옵니다.
 
 ### 3. 열기
-브라우저에서 **<http://127.0.0.1:8081>** 을 엽니다. 받은 파일은 내 컴퓨터의 `~/Downloads/mangogreen`에 저장됩니다. 컴퓨터를 다시 켜면 Docker와 함께 저절로 켜집니다.
+브라우저에서 **<http://127.0.0.1:8081>** 을 엽니다. 받은 파일은 내 컴퓨터의 `~/Downloads/mangogreen`에 저장됩니다. 컴퓨터를 다시 켜면 Docker와 함께 저절로 켜집니다. Docker Desktop은 설정에서 로그인할 때 시작하도록 켜 두세요.
+
+> **Windows:** 이 폴더는 Windows의 다운로드 폴더가 아니라 WSL 안에 있습니다. WSL 터미널에서 `cd ~/Downloads/mangogreen && explorer.exe .`을 실행하면 탐색기로 열립니다. Windows 폴더에 저장하려면 [설정](#설정)에서 `MANGOGREEN_DIR="/mnt/c/Users/내이름/Downloads/mangogreen"`처럼 적으세요.
 
 <details>
 <summary><b>AI 에이전트에게 설치 맡기기</b></summary>
@@ -104,7 +108,7 @@ MANGOGREEN_BIND=0.0.0.0
 MANGOGREEN_PASSWORD='CHANGE'
 ```
 
-같은 와이파이의 다른 기기에서 `http://<이 컴퓨터의 IP>:8081`을 열고 로그인합니다. IP는 Linux에서 `hostname -I`, macOS에서 `ipconfig getifaddr en0`으로 확인합니다.
+같은 와이파이의 다른 기기에서 `http://<이 컴퓨터의 IP>:8081`을 열고 로그인합니다. IP는 Linux에서 `hostname -I`, macOS에서 `ipconfig getifaddr en0`으로 확인합니다. Windows에서는 WSL이 아니라 PowerShell에서 `ipconfig`를 실행해 Wi-Fi의 IPv4 주소를 봅니다.
 
 - 로그인은 1년 동안 유지되고, 비밀번호를 바꾸면 모든 기기에서 로그아웃됩니다. 다섯 번 틀리면 1분 동안 로그인할 수 없습니다.
 - 다른 기기의 Firefox 확장은 엔진 주소가 https일 때만 로그인 정보를 보냅니다.
@@ -145,6 +149,7 @@ UUID=<디스크 UUID> /mnt/data ext4 defaults,nofail,x-systemd.before=docker.ser
 
 | 증상 | 해결 |
 | :--- | :--- |
+| `docker`를 찾을 수 없음 | Docker를 설치했는지 확인. Docker Desktop이면 실행하고, Windows는 WSL integration도 켜기 |
 | 웹 화면이 열리지 않음 | Docker가 켜져 있는지 확인하고 `./mangogreen setup` |
 | `permission denied` (Docker) | `sudo usermod -aG docker $USER`를 실행하고 다시 로그인 |
 | 포트를 다른 프로그램이 쓰고 있음 | `.env`에 `MANGOGREEN_PORT=8091` |

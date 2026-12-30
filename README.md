@@ -166,6 +166,5 @@ UUID=<디스크 UUID> /mnt/data ext4 defaults,nofail,x-systemd.before=docker.ser
 | [`crates/extractor/`](crates/extractor) | 페이지 주소에서 영상을 찾는 사이트별 추출기 |
 | [`extension-firefox/`](extension-firefox) | Firefox 확장 |
 | [`docs/ai-agent.md`](docs/ai-agent.md) | AI 에이전트용 설치와 문제 해결 안내 |
-| [`app/`](app) · [`ui/`](ui) | 원본 MeTube 코드. 엔진은 쓰지 않으며 지울 예정 |
 
-코드를 고치기 전에 [AGENTS.md](AGENTS.md)를 읽으세요. [alexta69/metube](https://github.com/alexta69/metube)에서 출발했으며 라이선스는 [AGPL-3.0](LICENSE)입니다.
+코드를 고치기 전에 [AGENTS.md](AGENTS.md)를 읽으세요. [alexta69/metube](https://github.com/alexta69/metube)에서 출발해 Rust로 새로 만들었고, 사이트별 추출기는 [yt-dlp](https://github.com/yt-dlp/yt-dlp)를 옮긴 것입니다. 라이선스는 [AGPL-3.0](LICENSE)입니다.

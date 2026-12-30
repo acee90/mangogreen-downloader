@@ -3,60 +3,35 @@
 This file is for changing the code. To install or use the program for someone, read
 `docs/ai-agent.md` instead (`./mangogreen setup`, `./mangogreen doctor`).
 
-The product is **MangoGreen Downloader**, a sibling of MangoGreen Subtitle: the Rust engine with
-its web page, Docker image and Firefox extension. "MeTube" below means the original Python and
-Angular code in `app/` and `ui/`, which will be removed. Keep these old names, because existing
-installations depend on them: the state folder `.metube`, the extension ID
-`metube-sniffer@local` and the fallbacks for `METUBE_*` in `compose.yaml`.
+The product is **MangoGreen Downloader**, a sibling of MangoGreen Subtitle: a Rust engine with
+its web page, Docker image and Firefox extension. It started as a fork of MeTube (Python and
+Angular), whose code is gone. Keep these old names, because existing installations depend on them:
+the state folder `.metube`, the extension ID `metube-sniffer@local`, the browser storage key
+`metube.quality` and the fallbacks for `METUBE_*` in `compose.yaml`.
 
 ## Project scope — read this before planning a feature
 
-MeTube's contract is: give it a URL, it runs yt-dlp well, and correct files appear.
-The maintainer holds a deliberate line on what belongs inside that contract, and PRs
-on the wrong side of it are declined **regardless of code quality**. Check your plan
-against this line before writing any code.
+The contract is: give it a URL, or a stream that the extension found, and a correct file appears.
+Check your plan against this line before writing any code.
 
-**In scope — improving the write itself:**
-
-- Features that make the file yt-dlp writes at download time come out more correct,
-  using only data the extractor already provides (e.g. filling a missing album-artist
-  tag from the extractor's own metadata).
-- Surfacing functionality yt-dlp itself owns and maintains as first-class UI options
-  (e.g. a SponsorBlock toggle that just passes yt-dlp postprocessor params).
-- Download queue, subscriptions, output templates, and UI improvements to the
-  download workflow.
+**In scope:** finding the video, choosing the quality, downloading, joining tracks without
+re-encoding, the queue, and the web page and extension for these.
 
 **Out of scope — managing files after they exist:**
 
-- Tag editors, metadata dialogs, or any workflow that rewrites files after the
-  download has finished. This holds even for slimmed-down versions.
-- Lookups against external metadata services (iTunes, Deezer, MusicBrainz, etc.).
-  More broadly: any new dependency on a third-party API, or new network egress from
-  self-hosted instances, beyond what yt-dlp itself performs.
-- Library organization: moving/renaming existing files into Artist/Album layouts,
-  watch-folder processing, and similar media-manager features. Dedicated tools
-  (beets, MusicBrainz Picard, Lidarr) do this properly; the README points users
-  to them.
+- Tag editors, metadata dialogs, or any workflow that rewrites files after the download.
+- Library organization: moving or renaming existing files, watch folders and similar.
+- Lookups against external metadata services, or any other new network traffic beyond the site
+  that the video is on.
+- Getting around DRM.
 
-**Corollaries that shape borderline PRs:**
+Playlists, channels, subscriptions and subtitles are not supported. Ask the user before adding one.
 
-- Site-specific intelligence (parsing playlist-ID prefixes, URL path conventions,
-  and other platform internals) is extractor work and belongs upstream in yt-dlp,
-  not re-implemented here — it silently breaks when the platform changes and
-  MeTube would own the breakage.
-- Prefer enriching yt-dlp's info dict and letting its existing pipeline
-  (FFmpegMetadata etc.) do the writing, over adding custom per-format tag-writing
-  code to MeTube.
-- Supplemental processing must never fail a download that otherwise succeeded:
-  warn and continue, don't raise.
-- Keep feature scope minimal on first submission. A hardcoded sensible default
-  beats a configuration surface; follow-ups can add options when users actually
-  ask. PRs that bundle several "reasonable next steps" invite rejection of the
-  whole.
+**Corollaries:**
 
-If a feature idea fails this test, the accepted alternative is usually documentation
-on pairing MeTube with the right dedicated tool — a wiki guide, or a pointer in the
-README.
+- Site-specific code belongs in `crates/extractor/src/sites/`, ported from yt-dlp, never in the engine.
+- Supplemental processing must never fail a download that otherwise succeeded: warn and continue.
+- Keep a feature minimal at first. A sensible default beats a new setting.
 
 ## Documentation: where content goes
 
@@ -73,10 +48,10 @@ The README isn't published to Docker Hub, so relative links are fine.
 
 ## Tech stack
 
-- **Backend:** Python 3.13+, aiohttp, python-socketio 5.x, yt-dlp
-- **Frontend:** Angular 22, TypeScript, Bootstrap 5, SASS, ngx-socket-io
-- **Package managers:** uv (Python), pnpm (frontend)
-- **Container:** Multi-stage Docker (Node builder + Python runtime), multi-arch (amd64/arm64)
+- **Engine:** Rust 2024, axum, tokio, reqwest with rustls. State is kept in JSON files.
+- **Web page:** one file without a build step, `rust-engine/static/index.html`, embedded in the binary.
+- **Extension:** Firefox Manifest V2, plain JavaScript without a build step.
+- **Container:** multi-stage Alpine image with the engine and a minimal ffmpeg.
 
 ## Build & test commands
 
@@ -88,27 +63,12 @@ cargo test --workspace --locked
 
 # Firefox extension
 node --test extension-firefox/tests/*.test.cjs
-
-# Frontend (run from ui/)
-pnpm install --frozen-lockfile
-pnpm run lint
-pnpm run build
-pnpm exec ng test --watch=false
-
-# Backend (run from repo root)
-uv sync --frozen --group dev
-uv run python -m compileall -q app
-uv run pytest app/tests/
 ```
 
-The Rust and extension checks run in CI (`.github/workflows/rust.yml`) on every pull
-request. The frontend and backend checks do not run in CI: run them by hand when you
-change `ui/` or `app/`. After changing the Docker image, run `docker compose build` and
-`rust-engine/docker-check.sh mangogreen-downloader`. All of them must pass.
-
-The backend tests need no frontend build and can run from the repo root or
-from `app/`: `app/tests/conftest.py` points `BASE_DIR` at a stand-in UI
-directory before `main` is imported.
+These run in CI (`.github/workflows/rust.yml`) on every pull request. After changing the Docker
+image, `compose.yaml` or `mangogreen`, also run `docker compose build` and
+`rust-engine/docker-check.sh mangogreen-downloader`, which CI does not run. All of them must pass.
+Tests must not use the network. `rust-engine/check-sites.sh` checks the real sites by hand.
 
 CI does not publish Docker images or releases. Users build from master, so a PR must
 be release-ready exactly as merged.
@@ -119,79 +79,47 @@ A commit that resolves an issue must close it, with a GitHub closing keyword in
 parentheses at the end of the subject line:
 
 ```
-fix: stop metadata probes from writing playlist sidecar files (closes #1040)
+fix(engine): keep the queue order after a restart (closes #40)
 ```
 
 Because master is the default branch, the issue
 closes at the moment the fix is merged, and keeps a permanent link to the commit that
-fixed it. A bare `(#1040)` is only a reference — and reads as a pull-request
+fixed it. A bare `(#40)` is only a reference — and reads as a pull-request
 number — so it does not count; the keyword is what closes the issue.
 
 Auto-closing leaves only a commit stub on the issue, which is not an answer to
 whoever reported it. Post an explanatory comment as well: what the cause was, what
 changed, and anything the reporter needs to do differently.
 
-Follow `.editorconfig`:
-- Python: 4-space indent
-- Everything else (TypeScript, YAML, JSON, HTML): 2-space indent
-- UTF-8, LF line endings, trim trailing whitespace, final newline
+## Style
 
-Frontend additionally uses ESLint (`ui/eslint.config.js`) and Prettier (config in `ui/package.json`: `printWidth=100`, `singleQuote=true`).
+Follow `.editorconfig`: 4 spaces in Rust, 2 spaces elsewhere, UTF-8, LF line endings and a final
+newline. Text that users see is Korean; code, comments and commit messages are English.
 
 ## Project structure
 
 ```
-app/main.py          — HTTP server, Socket.IO events, REST API routes, Config class
-app/ytdl.py          — Download queue logic, yt-dlp integration
-app/download_options.py — DownloadOptions: one request's options, passed whole through the queue
-app/subscriptions.py — Channel/playlist subscription manager
-app/state_store.py   — JSON-based persistent storage with atomic writes
-app/format_catalog.py — The download options (types, codecs, formats, qualities, labels, defaults)
-app/dl_formats.py    — Maps those options onto yt-dlp format selectors and options
-app/tests/           — pytest tests (asyncio_mode=auto)
-ui/src/app/          — Angular standalone components (no NgModules)
+rust-engine/src/server.rs      — HTTP API, the web page, and which origins and hosts may call it
+rust-engine/src/auth.rs        — the optional password
+rust-engine/src/models.rs      — configuration from the environment, requests, queue and settings
+rust-engine/src/net.rs         — HTTP clients and the guard for the local network
+rust-engine/src/firefox.rs     — cookies from the Firefox on this computer
+rust-engine/src/cli.rs         — the `get` and `list` commands
+rust-engine/src/downloader/    — jobs: site, select, hls, direct, mux, retries, limits, temporary files
+rust-engine/static/index.html  — the web page
+crates/extractor/              — finds streams behind page URLs; see its README to add a site
+extension-firefox/             — the extension
+mangogreen                     — setup, doctor, get, list, stop
 ```
-
-## Key conventions
-
-- Backend configuration lives in the `Config` class in `app/main.py` with env-var defaults in `_DEFAULTS`. New env vars go there.
-- Download options are defined only in `app/format_catalog.py`. Request validation, `dl_formats`, the UI's form (sent over Socket.IO on connect) and `GET /formats` all read it; never hardcode an option list or id elsewhere. A new codec, format or quality also needs its yt-dlp mapping in `dl_formats`, which `test_format_catalog.py` enforces.
-- Real-time communication uses Socket.IO events, not REST polling.
-- Frontend uses standalone Angular components with `inject()` for DI, RxJS Subjects for state, and `takeUntilDestroyed()` for cleanup.
-- Frontend components use OnPush change detection: subscribe callbacks must call `cdr.markForCheck()`.
-- State is persisted as JSON files via `AtomicJsonStore` in `app/state_store.py`.
-- Persisted state stays compact: the completed queue deliberately drops bulky entry data (see `_compact_persisted_entry` in `app/ytdl.py`). Don't expand what gets persisted without discussion.
-- Custom yt-dlp postprocessors added to `ytdl_params['postprocessors']` run in **list order** within a stage. When combining postprocessors, mirror the ordering the yt-dlp CLI would produce (e.g. sponsor-segment removal before chapter splitting).
-- No pre-commit hooks — linting and tests are enforced in CI only.
-
-## Checklist: adding a per-download option
-
-New options on the download form (the `split_by_chapters` pattern) need **all** of
-these pieces — the last three are the ones commonly missed:
-
-1. A field on `DownloadOptions` in `app/download_options.py`, set by
-   `parse_download_options` in `app/main.py`. The queue's add, playlist,
-   failed-add and retry paths all carry that one value, so nothing else in
-   them needs touching.
-2. A field on `DownloadInfo` in `app/ytdl.py`.
-3. A default in `_DOWNLOAD_INFO_DEFAULTS` in `app/ytdl.py`, which old persisted
-   records take (a test fails if a `DownloadInfo` field has none).
-4. The safe-deserialization field list in `app/ytdl.py`.
-5. UI form control + `SettingsStore` persistence in `ui/src/app/app.ts` / `app.html`, and
-   the payload in `downloads.service.ts` (plus its spec).
-6. The redownload path in `app.ts`, so retries carry the option.
-7. If the option makes sense for unattended downloads: threading through
-   `app/subscriptions.py` (`SubscriptionInfo` field, serializer, add/update
-   routes, `SubscriptionInfo.download_options()`) — or a note in the PR that it's deliberately
-   direct-downloads-only.
 
 ## Security invariants
 
-User input and extractor-provided metadata (titles, playlist names, URLs) are
-untrusted. Use the existing guards instead of hand-rolling:
+User input and what websites return (titles, URLs, cookies, playlists) are untrusted. Use the
+existing guards instead of hand-rolling:
 
-- User-submitted URLs go through the SSRF guard (see `test_url_guard.py` for the
-  expected behavior).
-- Anything that becomes a filesystem path goes through `_is_within_directory` and
-  `_sanitize_path_component` in `app/ytdl.py` — including values that arrive via
-  yt-dlp metadata, which sites can influence.
+- Addresses that a website chose go through `Web::public_only` in `net.rs`, which refuses the
+  local network. Only an address from the user or the extension may be local.
+- File names go through `sanitize_filename_component` in `models.rs`, and files reach the save
+  folder through `Workspace::publish`.
+- Every API route stays behind the origin, host and login checks in `server.rs`.
+- Cookies go only to the site they belong to, and never into logs, history or error messages.

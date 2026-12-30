@@ -1,83 +1,48 @@
-# Contributing to MeTube
-
-Feature requests and pull requests are both welcome.
+# Contributing to MangoGreen Downloader
 
 ## Before you write code
 
-MeTube's scope is deliberately narrow: **it downloads well, and stops once the file
-is written.**
+The scope is deliberately narrow: **it downloads well, and stops once the file is written.**
 
-- **Welcome:** features that improve the download itself — the queue, subscriptions,
-  output templates, the download form, and first-class UI for things yt-dlp already
-  does.
-- **Out of scope, regardless of implementation quality:** managing files after they
-  exist — tag editors, lookups against metadata services, library organization.
-  Dedicated tools do this properly (beets, MusicBrainz Picard, Lidarr).
-- **Belongs in yt-dlp:** site support and site-specific logic. Request it
-  [upstream](https://github.com/yt-dlp/yt-dlp/issues).
+- **Welcome:** features that improve the download itself, such as supported sites, the queue,
+  the web page and the extension.
+- **Out of scope:** managing files after they exist, such as tag editors, lookups against
+  metadata services and library organization. Dedicated tools do this properly (beets,
+  MusicBrainz Picard, Lidarr).
 
-The full policy, with the reasoning for borderline cases, is in
-[AGENTS.md](AGENTS.md#project-scope--read-this-before-planning-a-feature).
+The full policy is in [AGENTS.md](AGENTS.md#project-scope--read-this-before-planning-a-feature).
+For a change that isn't obvious, open an issue about the approach first. Keep a pull request
+minimal: one feature, with a sensible default rather than a new setting where possible.
 
-Then:
-
-1. Check the [wiki](https://github.com/alexta69/metube/wiki) — many requests are
-   already a configuration recipe — and the "Already decided" list in the
-   [feature request form](https://github.com/alexta69/metube/issues/new?template=feature_request.yml).
-2. For a change that isn't obvious, open an issue or a discussion about the
-   approach before writing code.
-3. Keep a pull request minimal: one feature, with a sensible default rather than a
-   new setting where possible. Follow-ups can add options once users ask for them.
-
-`master` is released continuously — every merge ships the same day — so a pull
-request must be release-ready exactly as merged.
+Users build from `master`, so a pull request must be release-ready exactly as merged.
 
 ## Building and running locally
 
-You need Node.js 22+ and Python 3.13 or newer (the Docker image ships 3.14).
-
-```bash
-# install Angular and build the UI
-cd ui
-curl -fsSL https://get.pnpm.io/install.sh | sh -
-pnpm install
-pnpm run build
-# install Python dependencies
-cd ..
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv sync
-# run
-uv run python3 app/main.py
-```
-
-A Docker image can be built locally (it builds the UI too):
-
-```bash
-docker build -t metube .
-```
-
-When running the server from VS Code, downloads go to your user's Downloads folder
-(configured in `.vscode/launch.json`).
+- **With Docker:** `./mangogreen setup` builds and starts your working copy.
+- **Without Docker:** see [rust-engine/README.md](rust-engine/README.md). You need Rust, a C
+  compiler and `make`.
+- **Extension:** see [extension-firefox/README.md](extension-firefox/README.md).
+- **A new site:** see [crates/extractor/README.md](crates/extractor/README.md).
 
 ## Checks
 
-CI does not run these, so run them yourself. They must pass. Build the UI first, and run the
-backend tests from the repository root.
+CI runs these on every pull request:
 
 ```bash
-# from ui/
-pnpm run lint
-pnpm exec ng test --watch=false
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+node --test extension-firefox/tests/*.test.cjs
+```
 
-# from the repository root
-uv sync --frozen --group dev
-uv run pytest app/tests/
+After changing the Docker image, `compose.yaml` or `mangogreen`, run these yourself too:
+
+```bash
+docker compose build
+rust-engine/docker-check.sh mangogreen-downloader
 ```
 
 ## Documentation
-
-Documentation lives in a few places, and a change goes where its kind of content
-lives:
 
 - **[README.md](README.md)** — the user guide: installing with Docker, use, settings and
   troubleshooting. A new setting gets one table row there and an explained line in

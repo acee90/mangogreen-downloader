@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use url::Url;
 
+use crate::auth::{Auth, Password};
 use crate::downloader::{JobControl, JobLimiter, Throttle};
 use crate::firefox::{CookieError, Jar};
 use crate::net::Web;
@@ -21,6 +22,7 @@ pub struct Config {
     pub host_download_dir: Option<String>,
     pub state_dir: PathBuf,
     pub cors_allowed_origins: String,
+    pub password: Password,
     /// Whether the setting `firefox_cookies` may be used. Without a password, everyone who can
     /// reach the engine could turn it on and use the owner's logins.
     pub firefox_allowed: bool,
@@ -101,6 +103,7 @@ impl Config {
             host_download_dir,
             state_dir,
             cors_allowed_origins,
+            password: Password::from_env(),
             firefox_allowed,
             max_concurrent_downloads,
             hls_concurrency,
@@ -285,6 +288,7 @@ pub struct QueueStore {
 #[derive(Clone)]
 pub struct AppState {
     pub config: Config,
+    pub auth: Arc<Auth>,
     pub web: Web,
     /// For everything that a website's extractor asks for or points to.
     pub public_web: Web,
@@ -308,6 +312,7 @@ impl AppState {
             limiter: JobLimiter::new(max_concurrent),
             throttle: Throttle::new(settings.speed_limit_kbps),
             settings: Arc::new(RwLock::new(settings)),
+            auth: Arc::new(Auth::new(config.password.clone(), &config.state_dir)),
             config,
             web: Web::unrestricted(),
             public_web: Web::public_only(),

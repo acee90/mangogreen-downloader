@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -99,7 +99,13 @@ fn open_download_folder() {
             let req = format!(
                 "POST /open-folder HTTP/1.1\r\nHost: {ENGINE_ADDR}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
-            if stream.write_all(req.as_bytes()).is_ok() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut status = [0; 12];
+            // An engine with a password refuses this.
+            if stream.write_all(req.as_bytes()).is_ok()
+                && stream.read_exact(&mut status).is_ok()
+                && status.ends_with(b" 200")
+            {
                 return;
             }
         }

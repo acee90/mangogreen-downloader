@@ -5,7 +5,7 @@ set -euo pipefail
 IMAGE="$1"
 NAME="mangogreen-check-$$"
 VOLUME="$NAME"
-trap 'docker rm -f "$NAME" >/dev/null 2>&1; docker volume rm "$VOLUME" >/dev/null 2>&1' EXIT
+trap 'docker rm -fv "$NAME" "$NAME-login" >/dev/null 2>&1; docker volume rm "$VOLUME" >/dev/null 2>&1' EXIT
 
 docker run -d --name "$NAME" -e PUID=1234 -e PGID=1234 -v "$VOLUME:/downloads" "$IMAGE" >/dev/null
 for _ in $(seq 50); do
@@ -21,6 +21,16 @@ docker exec "$NAME" mangogreen-ffmpeg -version >/dev/null || fail "ffmpeg이 실
 [[ "$(docker exec "$NAME" stat -c %u:%g /downloads/.metube)" == "1234:1234" ]] || fail "폴더 소유자가 다름"
 [[ "$(docker exec "$NAME" stat -c %u /proc/1)" == "1234" ]] || fail "root로 실행됨"
 docker exec "$NAME" mangogreen-engine list >/dev/null || fail "명령으로 쓸 수 없음"
+
+# 비밀번호를 정하면 로그인하지 않은 요청을 거절하고, 상태 확인과 명령은 계속 됩니다.
+docker run -d --name "$NAME-login" -e MANGOGREEN_PASSWORD=correct-horse "$IMAGE" >/dev/null
+for _ in $(seq 50); do
+  docker exec "$NAME-login" wget -q -O /dev/null http://127.0.0.1:8081/version 2>/dev/null && break
+  sleep 0.2
+done
+docker exec "$NAME-login" mangogreen-engine list >/dev/null || fail "비밀번호를 정하면 명령으로 쓸 수 없음"
+! docker exec "$NAME-login" wget -q -O /dev/null http://127.0.0.1:8081/history 2>/dev/null || fail "로그인 없이 접속됨"
+
 docker stop -t 8 "$NAME" >/dev/null
 [[ "$(docker inspect -f '{{.State.ExitCode}}' "$NAME")" == "0" ]] || fail "정상 종료되지 않음"
 echo "✓ $IMAGE 확인 완료"

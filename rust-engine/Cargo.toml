@@ -12,6 +12,7 @@ cbc = "0.1"
 futures = "0.3"
 mangogreen-extractor = { path = "../crates/extractor" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate"] }
+ring = "0.17"
 # Compiled in: Firefox's cookies are an SQLite database.
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }

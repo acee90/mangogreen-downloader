@@ -121,10 +121,23 @@ docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸�
 | :--- | :--- | :--- |
 | `MANGOGREEN_DIR` | `~/Downloads/mangogreen` | 파일을 저장할 폴더 |
 | `MANGOGREEN_PORT` | `8081` | 접속할 포트 |
-| `MANGOGREEN_BIND` | `127.0.0.1` | 휴대폰 등 다른 기기에서도 쓰려면 `0.0.0.0`. **비밀번호가 없으므로 집 안 네트워크에서만 여세요** |
+| `MANGOGREEN_BIND` | `127.0.0.1` | 휴대폰 등 다른 기기에서도 쓰려면 `0.0.0.0`. **아래 비밀번호를 함께 정하세요** |
+| `MANGOGREEN_PASSWORD` | (없음) | 웹 화면, 확장, API에 로그인을 요구함. 8자 이상. `$`나 `#`이 들어가면 작은따옴표로 감싸기 |
 | `PUID` / `PGID` | `1000` | 파일 소유자 번호 (`id -u`, `id -g`) |
 | `COMPOSE_FILE` | `compose.yaml` | `compose.yaml:compose.firefox.yaml`이면 설정 화면의 "Firefox 쿠키 사용"을 쓸 수 있음. **컨테이너에 Firefox 프로필(모든 사이트의 쿠키와 저장된 비밀번호 파일)이 보이므로 `MANGOGREEN_BIND`를 바꾸지 않았을 때만 쓰세요** |
 | `FIREFOX_DIR` | `~/.mozilla/firefox` | 위 설정에서 연결할 Firefox 폴더. Snap은 `~/snap/firefox/common/.mozilla/firefox`, 새로 설치한 Firefox 147 이상은 `~/.config/mozilla/firefox` |
+
+#### 다른 기기에서 접속하기
+
+`.env`에 두 값을 적고 `./mangogreen setup`을 다시 실행합니다. 다른 기기에서는 `http://<엔진이 있는 컴퓨터의 IP>:8081`을 열고 로그인합니다.
+
+```bash
+MANGOGREEN_BIND=0.0.0.0
+MANGOGREEN_PASSWORD='여덟 글자 이상의 비밀번호'
+```
+
+- 로그인은 1년 동안 유지됩니다. 비밀번호를 바꾸면 모든 기기에서 로그아웃됩니다. 다섯 번 틀리면 그 기기는 1분 동안 로그인할 수 없습니다. Docker Desktop이나 리버스 프록시에서는 기기를 구별할 수 없어, 이때 다른 기기도 새로 로그인할 수 없습니다.
+- **집 밖에서 쓰려면 Tailscale 같은 VPN을 쓰세요.** http에서는 비밀번호가 암호화되지 않으므로 공유기에서 포트를 바로 열면 안 됩니다. https 리버스 프록시를 쓴다면 그 주소를 `CORS_ALLOWED_ORIGINS`에 적으세요.
 
 #### 로그인이 필요한 영상은 Firefox 확장으로
 

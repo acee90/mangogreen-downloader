@@ -105,10 +105,10 @@ pub fn parse_media_playlist(text: &str, base_url: &Url) -> MediaPlaylist {
         } else if line.starts_with("#EXT-X-KEY:") {
             current_key = parse_key_line(line, base_url);
         } else if line.starts_with("#EXT-X-MAP:") {
-            if let Some(uri) = parse_quoted_attr(line, "URI") {
-                if let Ok(joined) = base_url.join(&uri) {
-                    init_map_url = Some(joined.to_string());
-                }
+            if let Some(uri) = parse_quoted_attr(line, "URI")
+                && let Ok(joined) = base_url.join(&uri)
+            {
+                init_map_url = Some(joined.to_string());
             }
         } else if line.starts_with("#EXTINF:") {
             expecting_seg = true;

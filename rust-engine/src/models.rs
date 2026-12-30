@@ -87,8 +87,6 @@ pub struct AddRequest {
     pub quality: String,
     #[serde(default = "default_format")]
     pub format: String,
-    #[serde(default = "default_true")]
-    pub auto_start: bool,
     #[serde(default)]
     pub custom_name_prefix: String,
     #[serde(default)]
@@ -103,9 +101,6 @@ fn default_quality() -> String {
 }
 fn default_format() -> String {
     "any".to_string()
-}
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,10 +172,10 @@ pub fn expand_tilde_path(raw: &str) -> PathBuf {
         if let Ok(home) = std::env::var("HOME") {
             return PathBuf::from(home);
         }
-    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(rest);
-        }
+    } else if let Some(rest) = trimmed.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return PathBuf::from(home).join(rest);
     }
     PathBuf::from(trimmed)
 }

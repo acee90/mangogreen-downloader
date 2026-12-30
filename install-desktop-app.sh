@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_SCRIPT="${REPO_ROOT}/tray/metube_app.sh"
-ENGINE_BIN="${REPO_ROOT}/rust-engine/target/release/metube-rust-engine"
+ENGINE_BIN="${REPO_ROOT}/target/release/metube-rust-engine"
 ICON_PATH="${REPO_ROOT}/extension-firefox/icon.svg"
 
 if [[ ! -x "$ENGINE_BIN" ]]; then
@@ -53,6 +53,10 @@ echo "✓ Firefox Native Messaging 등록 완료: ${NM_DIR}/org.metube.engine.js
 
 if [[ ! -x "$(dirname "$ENGINE_BIN")/metube-ffmpeg" ]] && ! command -v ffmpeg >/dev/null 2>&1; then
   echo "! ffmpeg이 없어 HLS를 저장할 수 없습니다. rust-engine/build-ffmpeg.sh를 실행하세요."
+fi
+
+if [[ -d "${REPO_ROOT}/rust-engine/target" ]]; then
+  echo "! 빌드 위치가 target/으로 바뀌었습니다. 이전 폴더는 지워도 됩니다: rm -r '${REPO_ROOT}/rust-engine/target'"
 fi
 
 # 삭제된 Python 버전이 등록해 둔 항목은 포트를 차지하거나 로그인할 때 실패합니다.

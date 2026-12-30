@@ -79,6 +79,14 @@ README passes 15,000 bytes, something in it belongs in the wiki.
 ## Build & test commands
 
 ```bash
+# Rust engine and crates (run from repo root; binaries land in target/)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+
+# Firefox extension
+node --test extension-firefox/tests/*.test.cjs
+
 # Frontend (run from ui/)
 pnpm install --frozen-lockfile
 pnpm run lint
@@ -91,16 +99,16 @@ uv run python -m compileall -q app
 uv run pytest app/tests/
 ```
 
-All of these run in CI (`.github/workflows/main.yml`) on every push to master and must pass.
+The Rust and extension checks run in CI (`.github/workflows/rust.yml`) on every pull
+request and push to master. The rest run in `.github/workflows/main.yml` on pushes to
+master only. All of them must pass.
 
 The backend tests need no frontend build and can run from the repo root or
 from `app/`: `app/tests/conftest.py` points `BASE_DIR` at a stand-in UI
 directory before `main` is imported.
 
-Every non-markdown push to master builds multi-arch Docker images and cuts a dated
-release the same day. **Master is continuously released** — a PR must be
-release-ready exactly as merged; there is no stabilization window for follow-up
-fixes.
+CI does not publish Docker images or releases. Users build from master, so a PR must
+be release-ready exactly as merged.
 
 ## Commit messages
 
@@ -111,8 +119,8 @@ parentheses at the end of the subject line:
 fix: stop metadata probes from writing playlist sidecar files (closes #1040)
 ```
 
-Because master is the default branch and is released on every push, the issue
-closes at the moment the fix ships, and keeps a permanent link to the commit that
+Because master is the default branch, the issue
+closes at the moment the fix is merged, and keeps a permanent link to the commit that
 fixed it. A bare `(#1040)` is only a reference — and reads as a pull-request
 number — so it does not count; the keyword is what closes the issue.
 

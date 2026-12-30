@@ -165,10 +165,10 @@ fn start_desktop_app() {
 fn find_desktop_app() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let beside = exe.with_file_name("metube-desktop");
-    // <repo>/rust-engine/target/release/metube-rust-engine
+    // <repo>/target/release/metube-rust-engine
     let in_repo = exe
         .ancestors()
-        .nth(4)
+        .nth(3)
         .map(|repo| repo.join("desktop-tauri/target/release/metube-desktop"));
     std::iter::once(beside).chain(in_repo).find(|p| p.is_file())
 }

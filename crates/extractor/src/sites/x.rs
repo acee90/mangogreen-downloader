@@ -59,6 +59,10 @@ impl Extractor for X {
         post_id(url).is_some()
     }
 
+    fn login_page(&self, _: &Url) -> Url {
+        parse("https://x.com/")
+    }
+
     async fn extract(&self, ctx: &Context<'_>, url: &Url) -> Result<MediaInfo> {
         let id = post_id(url).ok_or_else(|| ExtractError::missing("post id"))?;
         let post = load(ctx, id).await?;

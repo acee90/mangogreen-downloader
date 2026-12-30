@@ -7,6 +7,7 @@ use tokio::sync::{RwLock, watch};
 use url::Url;
 
 use crate::downloader::JobLimiter;
+use crate::firefox::{CookieError, Jar};
 use crate::net::Web;
 
 #[derive(Clone, Debug)]
@@ -18,8 +19,22 @@ pub struct Config {
     pub download_dir_fixed: bool,
     pub state_dir: PathBuf,
     pub cors_allowed_origins: String,
+    /// Whether the setting `firefox_cookies` may be used. Without a password, everyone who can
+    /// reach the engine could turn it on and use the owner's logins.
+    pub firefox_allowed: bool,
     pub max_concurrent_downloads: usize,
     pub hls_concurrency: usize,
+}
+
+/// Only for an engine that nobody but the user can reach, or if they named the folder on purpose.
+/// Listed origins can be a proxy that opens the engine to others.
+fn may_use_firefox(host: &str, origins: &str, firefox_dir: &str) -> bool {
+    let is_own = |origin: &str| {
+        url::Url::parse(origin)
+            .is_ok_and(|url| url.host_str().is_some_and(crate::server::is_loopback))
+    };
+    let mut origins = origins.split(',').map(str::trim).filter(|o| !o.is_empty());
+    !firefox_dir.is_empty() || (crate::server::is_loopback(host) && origins.all(is_own))
 }
 
 impl Config {
@@ -57,6 +72,9 @@ impl Config {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_default();
 
+        let firefox_dir = std::env::var("FIREFOX_DIR").unwrap_or_default();
+        let firefox_allowed = may_use_firefox(&host, &cors_allowed_origins, &firefox_dir);
+
         let max_concurrent_downloads = std::env::var("MAX_CONCURRENT_DOWNLOADS")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
@@ -76,6 +94,7 @@ impl Config {
             download_dir_fixed,
             state_dir,
             cors_allowed_origins,
+            firefox_allowed,
             max_concurrent_downloads,
             hls_concurrency,
         }
@@ -173,6 +192,9 @@ pub struct RuntimeSettings {
     pub max_concurrent_downloads: usize,
     pub hls_concurrency: usize,
     pub done_retention_mode: String,
+    /// Whether downloads that need a login may use the one in Firefox.
+    #[serde(default)]
+    pub firefox_cookies: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -181,6 +203,7 @@ pub struct UpdateSettingsRequest {
     pub max_concurrent_downloads: Option<usize>,
     pub hls_concurrency: Option<usize>,
     pub done_retention_mode: Option<String>,
+    pub firefox_cookies: Option<bool>,
 }
 
 impl RuntimeSettings {
@@ -190,6 +213,7 @@ impl RuntimeSettings {
             max_concurrent_downloads: config.max_concurrent_downloads,
             hls_concurrency: config.hls_concurrency,
             done_retention_mode: "keep".to_string(),
+            firefox_cookies: false,
         }
     }
 
@@ -242,6 +266,8 @@ pub struct AppState {
     pub public_web: Web,
     /// Replaced in tests.
     pub find_site: fn(&Url) -> Option<&'static dyn Extractor>,
+    /// Replaced in tests.
+    pub firefox_cookies: fn(&Url) -> Result<Jar, CookieError>,
     pub limiter: JobLimiter,
     pub settings: Arc<RwLock<RuntimeSettings>>,
     pub store: Arc<RwLock<QueueStore>>,
@@ -260,6 +286,7 @@ impl AppState {
             web: Web::unrestricted(),
             public_web: Web::public_only(),
             find_site: metube_extractor::find,
+            firefox_cookies: crate::firefox::cookies_for,
             store: Arc::new(RwLock::new(QueueStore {
                 queue: HashMap::new(),
                 done,
@@ -321,6 +348,7 @@ pub fn load_runtime_settings(config: &Config) -> RuntimeSettings {
     if let Some(mode) = normalize_retention_mode(&saved.done_retention_mode) {
         settings.done_retention_mode = mode.to_string();
     }
+    settings.firefox_cookies = saved.firefox_cookies && config.firefox_allowed;
     settings
 }
 
@@ -501,5 +529,19 @@ mod tests {
         let (_audio_title, audio_ext) =
             derive_base_name_and_ext("https://cdn.example.com/stream.m3u8", "Track 1", "audio");
         assert_eq!(audio_ext, "m4a");
+    }
+
+    #[test]
+    fn firefox_is_only_for_private_engines() {
+        assert!(may_use_firefox("127.0.0.1", "", ""));
+        assert!(may_use_firefox(
+            "localhost",
+            "http://127.0.0.1:3000, http://[::1]",
+            ""
+        ));
+        assert!(!may_use_firefox("0.0.0.0", "", ""));
+        assert!(!may_use_firefox("127.0.0.1", "*", ""));
+        assert!(!may_use_firefox("127.0.0.1", "https://metube.example", ""));
+        assert!(may_use_firefox("0.0.0.0", "", "/firefox"));
     }
 }

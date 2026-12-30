@@ -7,6 +7,7 @@ use std::time::Duration;
 use url::Url;
 
 use super::error::{DownloadError, Result};
+use super::progress::Progress;
 use super::session::Session;
 
 pub const MAX_ATTEMPTS: u32 = 5;
@@ -69,7 +70,13 @@ pub async fn text(session: &Session, url: &str) -> Result<(String, Url)> {
     .await
 }
 
-pub async fn bytes(session: &Session, url: &str, range: Option<ByteRange>) -> Result<Vec<u8>> {
+/// A piece of the media.
+pub async fn bytes(
+    progress: Progress<'_>,
+    session: &Session,
+    url: &str,
+    range: Option<ByteRange>,
+) -> Result<Vec<u8>> {
     let mut headers = HeaderMap::new();
     if let Some(r) = range {
         let value = format!("bytes={}-{}", r.offset, r.offset + r.length - 1);
@@ -80,11 +87,15 @@ pub async fn bytes(session: &Session, url: &str, range: Option<ByteRange>) -> Re
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
     }
     with_retry(|| async {
-        let resp = get(session, url, headers.clone()).await?;
+        let mut resp = get(session, url, headers.clone()).await?;
         let partial = resp.status() == StatusCode::PARTIAL_CONTENT;
-        let body = resp.bytes().await?;
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await? {
+            body.extend_from_slice(&chunk);
+            progress.received(chunk.len()).await;
+        }
         let Some(r) = range else {
-            return Ok(body.to_vec());
+            return Ok(body);
         };
         // A server that ignores Range sends the whole file.
         let start = if partial { 0 } else { r.offset as usize };

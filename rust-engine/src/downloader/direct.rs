@@ -12,7 +12,7 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use super::error::{DownloadError, Result};
 use super::fetch;
-use super::progress::{Progress, Update, rate};
+use super::progress::{Progress, Update};
 use super::session::Session;
 
 /// Opens the URL. Compression is refused because a resumed download counts raw bytes.
@@ -101,7 +101,7 @@ pub async fn download(
     let mut resumed = false;
     let mut downloaded = 0u64;
     let mut failures = 0;
-    let start = Instant::now();
+    let clock = progress.clock();
     let mut received = 0u64;
     let mut last_report = Instant::now();
 
@@ -120,12 +120,15 @@ pub async fn download(
             file.write_all(&chunk).await.map_err(write_error)?;
             downloaded += chunk.len() as u64;
             received += chunk.len() as u64;
+            // The connection stays open meanwhile. If the server closes it, the download resumes
+            // as after any other break.
+            progress.received(chunk.len()).await;
             if resumed {
                 failures = 0;
             }
             if last_report.elapsed() >= Duration::from_millis(400) {
                 last_report = Instant::now();
-                let speed = rate(received, start);
+                let speed = clock.rate(received);
                 progress
                     .report(
                         "downloading",

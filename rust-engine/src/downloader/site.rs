@@ -88,6 +88,7 @@ pub async fn save(
     }
 
     let tracks = fetch_tracks(progress, session, choice, audio_only, workspace).await?;
+    progress.ready().await;
     progress
         .report(
             "postprocessing",

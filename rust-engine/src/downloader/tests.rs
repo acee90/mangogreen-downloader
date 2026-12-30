@@ -40,6 +40,7 @@ impl Bench {
             port: 0,
             download_dir: root.join("out"),
             download_dir_fixed: false,
+            host_download_dir: None,
             state_dir: root.join("state"),
             cors_allowed_origins: String::new(),
             firefox_allowed: true,
@@ -53,24 +54,34 @@ impl Bench {
         Self { root, state, base }
     }
 
-    /// Queues the path like `/add` does and returns the job and its cancel switch.
-    async fn start(&self, path: &str) -> (tokio::task::JoinHandle<()>, watch::Sender<bool>) {
+    /// Queues the path like `/add` does and returns the job and its switches.
+    async fn start(&self, path: &str) -> (tokio::task::JoinHandle<()>, JobControl) {
         let url = format!("{}{path}", self.base);
         let entry: DownloadEntry = serde_json::from_value(serde_json::json!({
             "id": url, "title": "", "url": url, "quality": "best", "download_type": "video",
             "format": "any", "status": "preparing", "timestamp": 0,
         }))
         .unwrap();
-        let (tx, rx) = watch::channel(false);
+        let (control, signals) = job_control();
         self.state
             .store
             .write()
             .await
             .queue
             .insert(url.clone(), entry);
+        let shared = JobControl {
+            cancel: control.cancel.clone(),
+            pause: control.pause.clone(),
+        };
+        self.state
+            .store
+            .write()
+            .await
+            .jobs
+            .insert(url.clone(), shared);
         let req = request(&url);
-        let job = tokio::spawn(run_download_job(self.state.clone(), url, req, rx));
-        (job, tx)
+        let job = tokio::spawn(run_download_job(self.state.clone(), url, req, signals));
+        (job, control)
     }
 
     async fn run(&self, path: &str) -> DownloadEntry {
@@ -80,9 +91,9 @@ impl Bench {
         store.done[&format!("{}{path}", self.base)].clone()
     }
 
-    async fn cancel(&self, path: &str, cancel: &watch::Sender<bool>) {
+    async fn cancel(&self, path: &str, control: &JobControl) {
         let mut store = self.state.store.write().await;
-        cancel.send(true).unwrap();
+        control.cancel.send(true).unwrap();
         store.queue.remove(&format!("{}{path}", self.base));
     }
 
@@ -407,7 +418,8 @@ async fn tracks_are_joined_from_byte_ranges_and_init_sections() {
         .route("/all", get(|| async { "0123456789" }));
     let bench = Bench::new(router).await;
     let url = format!("{}/m.m3u8", bench.base);
-    let progress = Progress::new(&bench.state, &url);
+    let gate = open_gate();
+    let progress = Progress::new(&bench.state, &url, &gate);
     let workspace = Workspace::new(&bench.root.join("state"), &bench.root.join("out"));
     let session = Session::for_stream(
         bench.state.web.clone(),
@@ -699,7 +711,8 @@ async fn separate_video_and_sound_become_two_files() {
         &request(&bench.base),
         &bench.base.parse().unwrap(),
     );
-    let progress = Progress::new(&bench.state, "");
+    let gate = open_gate();
+    let progress = Progress::new(&bench.state, "", &gate);
     let files = site::fetch_tracks(progress, &session, &choice, false, &workspace)
         .await
         .unwrap();
@@ -715,4 +728,145 @@ fn only_videos_have_their_sound_taken_out() {
     assert!(!video("https://a.example/song.m4a", "video/mp4"));
     assert!(!video("https://a.example/get", "audio/mpeg"));
     assert!(!video("https://a.example/get", "application/octet-stream"));
+}
+
+/// For parts of a job that are tested alone. The gate stays open after its sender is gone.
+fn open_gate() -> watch::Receiver<Gate> {
+    let (_, gate) = watch::channel(Gate::opened());
+    gate
+}
+
+async fn pause(bench: &Bench, path: &str, paused: bool) -> StatusCode {
+    use tower::ServiceExt;
+    let action = if paused { "/pause" } else { "/resume" };
+    let body = serde_json::json!({ "id": format!("{}{path}", bench.base) });
+    let request = axum::http::Request::post(action)
+        .header("host", "127.0.0.1")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let app = crate::server::build_router(bench.state.clone());
+    app.oneshot(request).await.unwrap().status()
+}
+
+async fn queued(bench: &Bench, path: &str) -> DownloadEntry {
+    bench.state.store.read().await.queue[&format!("{}{path}", bench.base)].clone()
+}
+
+#[tokio::test]
+async fn a_paused_playlist_stops_and_continues_with_the_missing_segments() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let segment = move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            // Not a video, so the job ends with an ffmpeg error after the last segment.
+            "data"
+        }
+    };
+    let playlist = || async {
+        let segments: String = (0..40).map(|i| format!("#EXTINF:1,\n{i}.ts\n")).collect();
+        format!("#EXTM3U\n{segments}#EXT-X-ENDLIST\n")
+    };
+    let router = Router::new()
+        .route("/index.m3u8", get(playlist))
+        .route("/{name}", get(segment));
+    let bench = Bench::new(router).await;
+    let path = "/index.m3u8";
+    let (job, _control) = bench.start(path).await;
+    while calls.load(Ordering::Relaxed) < 8 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(pause(&bench, path, true).await, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let stopped = calls.load(Ordering::Relaxed);
+    assert!(stopped < 40, "{stopped}");
+    let entry = queued(&bench, path).await;
+    assert_eq!((entry.status.as_str(), entry.speed), (PAUSED, None));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(calls.load(Ordering::Relaxed), stopped);
+
+    assert_eq!(pause(&bench, path, false).await, StatusCode::OK);
+    job.await.unwrap();
+    // Every segment was asked for once.
+    assert_eq!(calls.load(Ordering::Relaxed), 40);
+    bench.assert_no_temporary_files();
+}
+
+#[tokio::test]
+async fn a_paused_file_continues_and_gives_its_place_to_others() {
+    let slow = || async {
+        let data = media();
+        let length = data.len();
+        let chunks: Vec<_> = data.chunks(10_000).map(Bytes::copy_from_slice).collect();
+        let body = stream::iter(chunks).then(|chunk| async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Ok::<_, std::io::Error>(chunk)
+        });
+        Response::builder()
+            .header("content-length", length)
+            .body(Body::from_stream(body))
+            .unwrap()
+    };
+    let router = Router::new()
+        .route("/slow.mp4", get(slow))
+        .route("/next.mp4", get(|| async { "data" }));
+    let bench = Bench::new(router).await;
+    bench.state.limiter.set_max(1);
+    let (job, _control) = bench.start("/slow.mp4").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(pause(&bench, "/slow.mp4", true).await, StatusCode::OK);
+
+    // The only place is free now.
+    let next = tokio::time::timeout(Duration::from_secs(5), bench.run("/next.mp4"));
+    assert_eq!(next.await.unwrap().status, "finished");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!job.is_finished());
+    assert_eq!(queued(&bench, "/slow.mp4").await.status, PAUSED);
+
+    assert_eq!(pause(&bench, "/slow.mp4", false).await, StatusCode::OK);
+    job.await.unwrap();
+    let saved = std::fs::read(bench.root.join("out/slow.mp4")).unwrap();
+    assert_eq!(saved, media());
+    assert_eq!(
+        pause(&bench, "/slow.mp4", true).await,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_paused_download_can_be_cancelled() {
+    let endless = || async {
+        let body = stream::repeat_with(|| Ok::<_, std::io::Error>(Bytes::from_static(&[0; 1000])))
+            .then(|chunk| async {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                chunk
+            });
+        Response::new(Body::from_stream(body))
+    };
+    let bench = Bench::new(Router::new().route("/clip.mp4", get(endless))).await;
+    let (job, control) = bench.start("/clip.mp4").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(pause(&bench, "/clip.mp4", true).await, StatusCode::OK);
+    bench.cancel("/clip.mp4", &control).await;
+    job.await.unwrap();
+    bench.assert_no_temporary_files();
+}
+
+#[tokio::test]
+async fn the_speed_limit_holds_for_files_and_segments() {
+    let playlist = "#EXTM3U\n#EXTINF:1,\na.ts\n#EXTINF:1,\nb.ts\n#EXT-X-ENDLIST\n";
+    let router = Router::new()
+        .route("/index.m3u8", get(move || async move { playlist }))
+        .route("/{name}", get(|| async { media() }));
+    let bench = Bench::new(router).await;
+    bench.state.throttle.set(400);
+    // 195 KB, and twice as much in segments that are fetched at the same time.
+    for (path, seconds) in [("/clip.mp4", 0.45), ("/index.m3u8", 0.9)] {
+        let start = std::time::Instant::now();
+        bench.run(path).await;
+        let taken = start.elapsed().as_secs_f64();
+        assert!(taken > seconds, "{path}: {taken}");
+    }
 }

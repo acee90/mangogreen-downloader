@@ -16,6 +16,8 @@ services:
     volumes:
       - "${MANGOGREEN_DIR:-${METUBE_DIR:-${HOME}/Downloads/metube}}:/downloads"
     environment:
+      # 웹 화면에 보여줄 저장 폴더. 위 volumes의 왼쪽 경로와 같아야 합니다.
+      HOST_DOWNLOAD_DIR: "${MANGOGREEN_DIR:-${METUBE_DIR:-${HOME}/Downloads/metube}}"
       # 받은 파일의 소유자. id -u와 id -g로 확인합니다.
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"

@@ -9,12 +9,11 @@ use mangogreen_extractor::hls::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 use super::error::{DownloadError, Result};
-use super::progress::{Progress, Update, rate};
+use super::progress::{Progress, Update};
 use super::session::Session;
 use super::workspace::Workspace;
 use super::{fetch, mux};
@@ -98,6 +97,7 @@ pub(super) fn usable(playlist: MediaPlaylist) -> Result<MediaPlaylist> {
 /// Fetches and decrypts pieces of a playlist. Keys and init sections are shared by many
 /// segments, so each is requested once.
 struct Fetcher<'a> {
+    progress: Progress<'a>,
     session: &'a Session,
     keys: Mutex<HashMap<String, [u8; 16]>>,
 }
@@ -108,7 +108,7 @@ impl Fetcher<'_> {
         if let Some(key) = keys.get(url) {
             return Ok(*key);
         }
-        let raw = fetch::bytes(self.session, url, None).await?;
+        let raw = fetch::bytes(self.progress, self.session, url, None).await?;
         let key = <[u8; 16]>::try_from(raw).map_err(|_| DownloadError::Decrypt)?;
         keys.insert(url.to_string(), key);
         Ok(key)
@@ -120,7 +120,7 @@ impl Fetcher<'_> {
     }
 
     async fn segment(&self, segment: &Segment) -> Result<Vec<u8>> {
-        let raw = fetch::bytes(self.session, &segment.url, segment.range).await?;
+        let raw = fetch::bytes(self.progress, self.session, &segment.url, segment.range).await?;
         match &segment.key {
             Some(spec) => self.decrypt(&raw, spec).await,
             None => Ok(raw),
@@ -128,7 +128,7 @@ impl Fetcher<'_> {
     }
 
     async fn init(&self, init: &InitSection) -> Result<Vec<u8>> {
-        let raw = fetch::bytes(self.session, &init.url, init.range).await?;
+        let raw = fetch::bytes(self.progress, self.session, &init.url, init.range).await?;
         // Some servers list a key before the init section but do not encrypt it.
         let plain = matches!(raw.get(4..8), Some(b"ftyp" | b"styp" | b"moov"));
         match &init.key {
@@ -149,6 +149,7 @@ pub(super) async fn download_tracks(
 ) -> Result<Vec<PathBuf>> {
     let dir = workspace.dir().await?;
     let fetcher = Fetcher {
+        progress,
         session,
         keys: Mutex::default(),
     };
@@ -164,12 +165,13 @@ pub(super) async fn download_tracks(
     let total = segments.len() as u64;
     let done = AtomicU64::new(0);
     let bytes = AtomicU64::new(0);
-    let start = Instant::now();
+    let clock = progress.clock();
 
     stream::iter(segments)
         .map(|(path, segment)| {
-            let (fetcher, done, bytes) = (&fetcher, &done, &bytes);
+            let (fetcher, done, bytes, clock) = (&fetcher, &done, &bytes, &clock);
             async move {
+                progress.ready().await;
                 let data = fetcher.segment(segment).await?;
                 write(&path, &data).await?;
                 let size = data.len() as u64;
@@ -181,8 +183,8 @@ pub(super) async fn download_tracks(
                             "downloading",
                             Update {
                                 percent: Some(done as f64 / total as f64 * 98.0),
-                                speed: Some(rate(bytes, start)),
-                                eta: Some((total - done) as f64 / rate(done, start).max(0.01)),
+                                speed: Some(clock.rate(bytes)),
+                                eta: Some((total - done) as f64 / clock.rate(done).max(0.01)),
                                 downloaded: Some(bytes),
                                 total: Some((bytes as f64 / done as f64 * total as f64) as u64),
                                 msg: None,
@@ -199,6 +201,7 @@ pub(super) async fn download_tracks(
         .try_collect::<()>()
         .await?;
 
+    progress.ready().await;
     let bytes = bytes.into_inner();
     if progress.is_last_part() {
         progress

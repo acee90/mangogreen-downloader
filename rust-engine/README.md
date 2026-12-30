@@ -24,8 +24,8 @@ HLS 조각을 MP4/M4A로 합칠 때만 사용합니다. `build-ffmpeg.sh`는 필
 엔진 바이너리가 Firefox Native Messaging 호스트(`org.metube.engine`)를 겸합니다. 저장소 루트의 `install-desktop-app.sh`로 등록합니다.
 
 ## 지원 기능
-* **HLS (`.m3u8`):** 마스터/미디어 플레이리스트 파싱, 화질 선택(`best`/`1080`/`720`/`480`/`worst`), 멀티스레드 세그먼트 병렬 다운로드(기본 8스레드, `HLS_CONCURRENCY`로 조정), AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 지원, `ffmpeg` 무손실 병합
-* **직접 스트림 (`.mp4`, `.webm`, `.m4a` 등):** `.part` 스트리밍 저장 및 실시간 진행률/속도/ETA 보고
+* **HLS (`.m3u8`):** 마스터/미디어 플레이리스트 파싱, 화질 선택(`best`/`1080`/`720`/`480`/`worst`), 멀티스레드 세그먼트 병렬 다운로드(기본 8스레드, `HLS_CONCURRENCY`로 조정), AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4)과 `#EXT-X-BYTERANGE` 지원, 별도 오디오 트랙 병합, `ffmpeg` 무손실 병합
+* **직접 스트림 (`.mp4`, `.webm`, `.m4a` 등):** `.part` 스트리밍 저장, 연결이 끊기면 `Range`로 이어받기, 실시간 진행률/속도/ETA 보고
 * **헤더 전달:** 확장에서 보낸 `Referer`, `Origin`, `Cookie`, `User-Agent`, `Authorization` 자동 적용
 * **참고:** 유튜브 등 일반 웹페이지 URL 파싱(`yt-dlp` extractor)은 포함하지 않으며, 브라우저 확장이 추출한 스트림 URL(`.m3u8`/`.mp4`) 전용입니다.
-* **미지원 응답:** 웹페이지(HTML)와 DASH(`.mpd`)는 파일로 저장하지 않고 오류로 표시합니다.
+* **미지원 응답:** 웹페이지(HTML), DASH(`.mpd`), 진행 중인 라이브 방송, AES-128 외의 암호화는 파일로 저장하지 않고 오류로 표시합니다.

@@ -1,32 +1,61 @@
 use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
+use std::collections::HashMap;
 use url::Url;
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
+/// An AES-128 key and the IV to use it with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeySpec {
     pub uri: String,
-    pub iv: Option<[u8; 16]>,
+    pub iv: [u8; 16],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteRange {
+    pub offset: u64,
+    /// Never zero.
+    pub length: u64,
+}
+
+/// The header (`EXT-X-MAP`) that the fMP4 segments after it need.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitSection {
+    pub url: String,
+    pub range: Option<ByteRange>,
+    pub key: Option<KeySpec>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Segment {
     pub url: String,
-    pub sequence: u64,
+    pub range: Option<ByteRange>,
     pub key: Option<KeySpec>,
+    pub init: Option<InitSection>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct MediaPlaylist {
-    pub init_map_url: Option<String>,
     pub segments: Vec<Segment>,
+    /// More segments may follow later.
+    pub live: bool,
+    /// The method of an encryption that some segment uses and the engine cannot undo.
+    pub unsupported_encryption: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+/// The playlists chosen from a master playlist.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Streams {
+    pub main: String,
+    /// Set when the sound is not part of the main stream.
+    pub audio: Option<String>,
+}
+
 struct Variant {
     url: String,
     bandwidth: u64,
     height: Option<u32>,
+    audio_group: Option<String>,
 }
 
 pub fn is_master_playlist(text: &str) -> bool {
@@ -34,171 +63,243 @@ pub fn is_master_playlist(text: &str) -> bool {
         .any(|l| l.trim_start().starts_with("#EXT-X-STREAM-INF"))
 }
 
-pub fn select_variant_url(text: &str, base_url: &Url, quality: &str) -> Option<String> {
+pub fn select_streams(text: &str, base_url: &Url, quality: &str) -> Option<Streams> {
     let mut variants = Vec::new();
-    let mut pending_bw = 0u64;
-    let mut pending_height: Option<u32> = None;
-    let mut expecting_url = false;
+    let mut renditions = Vec::new();
+    let mut pending = None;
 
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with("#EXT-X-STREAM-INF:") {
-            pending_bw = parse_u64_attr(line, "BANDWIDTH").unwrap_or(0);
-            pending_height = parse_resolution_height(line);
-            expecting_url = true;
-        } else if !line.starts_with('#') && expecting_url {
-            if let Ok(joined) = base_url.join(line) {
-                variants.push(Variant {
-                    url: joined.to_string(),
-                    bandwidth: pending_bw,
-                    height: pending_height,
-                });
-            }
-            expecting_url = false;
+    for line in text.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            pending = Some(parse_attributes(rest));
+        } else if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA:") {
+            renditions.push(parse_attributes(rest));
+        } else if !line.is_empty()
+            && !line.starts_with('#')
+            && let Some(attrs) = pending.take()
+            && let Ok(url) = base_url.join(line)
+        {
+            variants.push(Variant {
+                url: url.to_string(),
+                bandwidth: attrs
+                    .get("BANDWIDTH")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
+                height: attrs.get("RESOLUTION").and_then(|v| {
+                    let (_, height) = v.split_once(['x', 'X'])?;
+                    height.parse().ok()
+                }),
+                audio_group: attrs.get("AUDIO").map(|v| v.to_string()),
+            });
         }
     }
 
-    if variants.is_empty() {
-        return None;
-    }
+    let variant = select_variant(variants, quality)?;
+    let is = |attrs: &HashMap<&str, &str>, name: &str, value: &str| {
+        attrs.get(name).is_some_and(|v| *v == value)
+    };
+    let audio = variant
+        .audio_group
+        .and_then(|group| {
+            let tracks: Vec<_> = renditions
+                .iter()
+                .filter(|r| is(r, "TYPE", "AUDIO") && is(r, "GROUP-ID", &group))
+                .collect();
+            let preferred = ["DEFAULT", "AUTOSELECT"]
+                .iter()
+                .find_map(|name| tracks.iter().find(|r| is(r, name, "YES")));
+            preferred.or(tracks.first()).copied()
+        })
+        // A track without an address is part of the main stream.
+        .and_then(|track| base_url.join(track.get("URI")?).ok())
+        .map(|url| url.to_string())
+        .filter(|url| *url != variant.url);
+    Some(Streams {
+        main: variant.url,
+        audio,
+    })
+}
 
+fn select_variant(mut variants: Vec<Variant>, quality: &str) -> Option<Variant> {
     let q = quality.trim().to_ascii_lowercase();
     if q == "worst" {
-        variants.sort_by_key(|v| (v.height.unwrap_or(u32::MAX), v.bandwidth));
-        return Some(variants[0].url.clone());
+        return variants
+            .into_iter()
+            .min_by_key(|v| (v.height.unwrap_or(u32::MAX), v.bandwidth));
     }
-
-    if let Ok(target_h) = q.parse::<u32>() {
-        let mut under_or_eq: Vec<&Variant> = variants
+    if let Ok(target) = q.parse::<u32>()
+        && variants
             .iter()
-            .filter(|v| v.height.is_some_and(|h| h <= target_h))
-            .collect();
-        if !under_or_eq.is_empty() {
-            under_or_eq.sort_by_key(|v| (v.height.unwrap_or(0), v.bandwidth));
-            return Some(under_or_eq.last().unwrap().url.clone());
-        }
+            .any(|v| v.height.is_some_and(|h| h <= target))
+    {
+        variants.retain(|v| v.height.is_some_and(|h| h <= target));
     }
+    variants
+        .into_iter()
+        .max_by_key(|v| (v.height.unwrap_or(0), v.bandwidth))
+}
 
-    variants.sort_by_key(|v| (v.height.unwrap_or(0), v.bandwidth));
-    Some(variants.last().unwrap().url.clone())
+/// The `EXT-X-KEY` in effect: a usable key, or the name of an unsupported method.
+type Key = Result<KeyTag, String>;
+
+#[derive(Clone)]
+struct KeyTag {
+    uri: String,
+    iv: Option<[u8; 16]>,
 }
 
 pub fn parse_media_playlist(text: &str, base_url: &Url) -> MediaPlaylist {
-    let mut media_seq: u64 = 0;
-    let mut current_key: Option<KeySpec> = None;
-    let mut init_map_url: Option<String> = None;
-    let mut segments = Vec::new();
-    let mut expecting_seg = false;
+    let mut playlist = MediaPlaylist::default();
+    let mut ended = false;
+    let mut sequence: u64 = 0;
+    let mut key: Option<Key> = None;
+    let mut key_is_new = false;
+    let mut init: Option<InitSection> = None;
+    let mut pending_range: Option<(u64, Option<u64>)> = None;
+    let mut previous_end: Option<(String, u64)> = None;
+    let mut expecting_segment = false;
 
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
+    for line in text.lines().map(str::trim) {
         if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
-            if let Ok(seq) = rest.trim().parse::<u64>() {
-                media_seq = seq;
+            sequence = rest.trim().parse().unwrap_or(sequence);
+        } else if line == "#EXT-X-ENDLIST" || line == "#EXT-X-PLAYLIST-TYPE:VOD" {
+            ended = true;
+        } else if let Some(rest) = line.strip_prefix("#EXT-X-KEY:") {
+            let next = parse_key(&parse_attributes(rest), base_url);
+            // Several tags in a row offer the same key in different ways: keep a usable one.
+            let keep = key_is_new && matches!(key, Some(Ok(_))) && matches!(next, Some(Err(_)));
+            if !keep {
+                key = next;
             }
-        } else if line.starts_with("#EXT-X-KEY:") {
-            current_key = parse_key_line(line, base_url);
-        } else if line.starts_with("#EXT-X-MAP:") {
-            if let Some(uri) = parse_quoted_attr(line, "URI")
-                && let Ok(joined) = base_url.join(&uri)
-            {
-                init_map_url = Some(joined.to_string());
-            }
+            key_is_new = true;
+        } else if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
+            let attrs = parse_attributes(rest);
+            let url = attrs.get("URI").and_then(|uri| base_url.join(uri).ok());
+            init = url.map(|url| InitSection {
+                url: url.to_string(),
+                range: attrs
+                    .get("BYTERANGE")
+                    .and_then(|v| parse_byte_range(v))
+                    .map(|(length, offset)| ByteRange {
+                        length,
+                        offset: offset.unwrap_or(0),
+                    }),
+                key: key_for(&key, sequence, &mut playlist.unsupported_encryption),
+            });
+        } else if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
+            pending_range = parse_byte_range(rest);
         } else if line.starts_with("#EXTINF:") {
-            expecting_seg = true;
-        } else if !line.starts_with('#') && expecting_seg {
-            if let Ok(joined) = base_url.join(line) {
-                let seq = media_seq + segments.len() as u64;
-                segments.push(Segment {
-                    url: joined.to_string(),
-                    sequence: seq,
-                    key: current_key.clone(),
+            expecting_segment = true;
+        } else if !line.is_empty() && !line.starts_with('#') && expecting_segment {
+            expecting_segment = false;
+            key_is_new = false;
+            let range = pending_range.take();
+            if let Ok(url) = base_url.join(line) {
+                let url = url.to_string();
+                let range = range.map(|(length, offset)| ByteRange {
+                    length,
+                    // Without an offset the range follows the previous one of the same file.
+                    offset: offset.unwrap_or_else(|| match &previous_end {
+                        Some((previous, end)) if *previous == url => *end,
+                        _ => 0,
+                    }),
+                });
+                previous_end = range.map(|r| (url.clone(), r.offset.saturating_add(r.length)));
+                playlist.segments.push(Segment {
+                    url,
+                    range,
+                    key: key_for(&key, sequence, &mut playlist.unsupported_encryption),
+                    init: init.clone(),
                 });
             }
-            expecting_seg = false;
+            sequence += 1;
         }
     }
+    playlist.live = !ended;
+    playlist
+}
 
-    MediaPlaylist {
-        init_map_url,
-        segments,
+/// The key for the piece at `sequence`. Notes the method if it is not supported.
+fn key_for(key: &Option<Key>, sequence: u64, unsupported: &mut Option<String>) -> Option<KeySpec> {
+    match key {
+        None => None,
+        Some(Ok(tag)) => Some(KeySpec {
+            uri: tag.uri.clone(),
+            iv: tag.iv.unwrap_or_else(|| sequence_to_iv(sequence)),
+        }),
+        Some(Err(method)) => {
+            unsupported.get_or_insert_with(|| method.clone());
+            None
+        }
     }
 }
 
-pub fn sequence_to_iv(seq: u64) -> [u8; 16] {
+fn parse_key(attrs: &HashMap<&str, &str>, base_url: &Url) -> Option<Key> {
+    let method = attrs.get("METHOD").copied().unwrap_or("unknown");
+    if method.eq_ignore_ascii_case("NONE") {
+        return None;
+    }
+    let format = attrs.get("KEYFORMAT").copied().unwrap_or("identity");
+    let uri = attrs.get("URI").and_then(|uri| base_url.join(uri).ok());
+    match uri {
+        Some(uri) if method.eq_ignore_ascii_case("AES-128") && format == "identity" => {
+            Some(Ok(KeyTag {
+                uri: uri.to_string(),
+                iv: attrs.get("IV").and_then(|v| parse_iv(v)),
+            }))
+        }
+        _ => Some(Err(method.to_string())),
+    }
+}
+
+fn parse_iv(raw: &str) -> Option<[u8; 16]> {
+    let digits = raw
+        .strip_prefix("0x")
+        .or_else(|| raw.strip_prefix("0X"))
+        .unwrap_or(raw);
+    let bytes = hex::decode(format!("{digits:0>32}")).ok()?;
+    bytes.try_into().ok()
+}
+
+/// Parses `length[@offset]`.
+fn parse_byte_range(raw: &str) -> Option<(u64, Option<u64>)> {
+    let (length, offset) = match raw.trim().split_once('@') {
+        Some((length, offset)) => (length, Some(offset.parse().ok()?)),
+        None => (raw.trim(), None),
+    };
+    let length = length.parse().ok().filter(|n| *n > 0)?;
+    Some((length, offset))
+}
+
+/// Splits `NAME=value,NAME="quoted, value"`, without the quotes.
+fn parse_attributes(mut rest: &str) -> HashMap<&str, &str> {
+    let mut attrs = HashMap::new();
+    while let Some((name, tail)) = rest.split_once('=') {
+        let (value, tail) = match tail.strip_prefix('"') {
+            Some(quoted) => {
+                let (value, tail) = quoted.split_once('"').unwrap_or((quoted, ""));
+                (value, tail.split_once(',').map_or("", |(_, t)| t))
+            }
+            None => tail.split_once(',').unwrap_or((tail, "")),
+        };
+        attrs.insert(name.trim(), value.trim());
+        rest = tail;
+    }
+    attrs
+}
+
+fn sequence_to_iv(seq: u64) -> [u8; 16] {
     let mut iv = [0u8; 16];
     iv[8..16].copy_from_slice(&seq.to_be_bytes());
     iv
 }
 
-pub fn decrypt_aes128_cbc(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Result<Vec<u8>, String> {
-    let decryptor = Aes128CbcDec::new(key.into(), iv.into());
+/// `None` if the key is wrong or the data incomplete.
+pub fn decrypt_aes128_cbc(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Option<Vec<u8>> {
     let mut buf = data.to_vec();
-    let decrypted = decryptor
+    let decrypted = Aes128CbcDec::new(key.into(), iv.into())
         .decrypt_padded_mut::<Pkcs7>(&mut buf)
-        .map_err(|e| format!("AES-128 복호화 실패: {e:?}"))?;
-    Ok(decrypted.to_vec())
-}
-
-fn parse_u64_attr(line: &str, key: &str) -> Option<u64> {
-    let needle = format!("{key}=");
-    let idx = line.find(&needle)?;
-    let rest = &line[idx + needle.len()..];
-    let val = rest.split(',').next()?.trim();
-    val.parse::<u64>().ok()
-}
-
-fn parse_resolution_height(line: &str) -> Option<u32> {
-    let idx = line.find("RESOLUTION=")?;
-    let rest = &line[idx + "RESOLUTION=".len()..];
-    let val = rest.split(',').next()?.trim();
-    let (_w, h) = val.split_once('x').or_else(|| val.split_once('X'))?;
-    h.parse::<u32>().ok()
-}
-
-fn parse_quoted_attr(line: &str, key: &str) -> Option<String> {
-    let needle = format!("{key}=\"");
-    let idx = line.find(&needle)?;
-    let rest = &line[idx + needle.len()..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
-}
-
-fn parse_key_line(line: &str, base_url: &Url) -> Option<KeySpec> {
-    let method_idx = line.find("METHOD=")?;
-    let method_rest = &line[method_idx + "METHOD=".len()..];
-    let method = method_rest.split(',').next()?.trim().to_ascii_uppercase();
-    if method == "NONE" {
-        return None;
-    }
-    if method != "AES-128" {
-        return None;
-    }
-    let raw_uri = parse_quoted_attr(line, "URI")?;
-    let uri = base_url.join(&raw_uri).ok()?.to_string();
-
-    let iv = if let Some(iv_idx) = line.find("IV=") {
-        let iv_rest = &line[iv_idx + 3..];
-        let iv_raw = iv_rest.split(',').next().unwrap_or("").trim();
-        let hex_str = iv_raw
-            .strip_prefix("0x")
-            .or_else(|| iv_raw.strip_prefix("0X"))
-            .unwrap_or(iv_raw);
-        let padded = format!("{hex_str:0>32}");
-        hex::decode(padded)
-            .ok()
-            .and_then(|bytes| <[u8; 16]>::try_from(bytes.as_slice()).ok())
-    } else {
-        None
-    };
-
-    Some(KeySpec { uri, iv })
+        .ok()?;
+    Some(decrypted.to_vec())
 }
 
 #[cfg(test)]
@@ -220,18 +321,10 @@ mod tests {
 1080p/index.m3u8
 ";
         let base = Url::parse("https://cdn.example.com/v/master.m3u8").unwrap();
-        assert_eq!(
-            select_variant_url(master, &base, "best").as_deref(),
-            Some("https://cdn.example.com/v/1080p/index.m3u8")
-        );
-        assert_eq!(
-            select_variant_url(master, &base, "720").as_deref(),
-            Some("https://cdn.example.com/v/720p/index.m3u8")
-        );
-        assert_eq!(
-            select_variant_url(master, &base, "worst").as_deref(),
-            Some("https://cdn.example.com/v/360p/index.m3u8")
-        );
+        let main = |quality| select_streams(master, &base, quality).unwrap().main;
+        assert_eq!(main("best"), "https://cdn.example.com/v/1080p/index.m3u8");
+        assert_eq!(main("720"), "https://cdn.example.com/v/720p/index.m3u8");
+        assert_eq!(main("worst"), "https://cdn.example.com/v/360p/index.m3u8");
     }
 
     #[test]
@@ -248,18 +341,98 @@ seg1.m4s
 ";
         let base = Url::parse("https://cdn.example.com/v/1080p/index.m3u8").unwrap();
         let parsed = parse_media_playlist(media, &base);
-        assert_eq!(
-            parsed.init_map_url.as_deref(),
-            Some("https://cdn.example.com/v/1080p/init.mp4")
-        );
         assert_eq!(parsed.segments.len(), 2);
-        assert_eq!(parsed.segments[0].sequence, 10);
-        assert_eq!(parsed.segments[1].sequence, 11);
+        assert!(parsed.live);
+        let first = &parsed.segments[0];
         assert_eq!(
-            parsed.segments[0].key.as_ref().unwrap().uri,
-            "https://cdn.example.com/v/1080p/key.bin"
+            first.init.as_ref().unwrap().url,
+            "https://cdn.example.com/v/1080p/init.mp4"
         );
-        assert_eq!(parsed.segments[0].key.as_ref().unwrap().iv.unwrap()[15], 1);
+        let key = first.key.as_ref().unwrap();
+        assert_eq!(key.uri, "https://cdn.example.com/v/1080p/key.bin");
+        assert_eq!(key.iv[15], 1);
+    }
+
+    fn parse(body: &str) -> MediaPlaylist {
+        let base = Url::parse("https://cdn.example.com/v/index.m3u8").unwrap();
+        parse_media_playlist(body, &base)
+    }
+
+    #[test]
+    fn separate_audio_track_is_selected() {
+        let master = "\
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English, US\",URI=\"en.m3u8\"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Korean\",DEFAULT=YES,URI=\"ko.m3u8\"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"Korean\",DEFAULT=YES
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"English\",URI=\"en.m3u8\"
+#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=9,BANDWIDTH=200,RESOLUTION=1280x720,AUDIO=\"a\"
+720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=640x360,AUDIO=\"muxed\"
+360.m3u8
+";
+        let base = Url::parse("https://cdn.example.com/master.m3u8").unwrap();
+        let best = select_streams(master, &base, "best").unwrap();
+        assert_eq!(best.main, "https://cdn.example.com/720.m3u8");
+        assert_eq!(
+            best.audio.as_deref(),
+            Some("https://cdn.example.com/ko.m3u8")
+        );
+        let worst = select_streams(master, &base, "worst").unwrap();
+        assert_eq!(worst.main, "https://cdn.example.com/360.m3u8");
+        assert_eq!(worst.audio, None);
+    }
+
+    #[test]
+    fn byte_ranges_follow_each_other() {
+        let parsed = parse(
+            "#EXT-X-MAP:URI=\"v.mp4\",BYTERANGE=\"50@0\"\n\
+             #EXTINF:1,\n#EXT-X-BYTERANGE:100@50\nv.mp4\n\
+             #EXTINF:1,\n#EXT-X-BYTERANGE:30\nv.mp4\n\
+             #EXTINF:1,\nother.mp4\n#EXT-X-ENDLIST",
+        );
+        assert!(!parsed.live);
+        let range = |offset, length| Some(ByteRange { offset, length });
+        assert_eq!(
+            parsed.segments[0].init.as_ref().unwrap().range,
+            range(0, 50)
+        );
+        assert_eq!(parsed.segments[0].range, range(50, 100));
+        assert_eq!(parsed.segments[1].range, range(150, 30));
+        assert_eq!(parsed.segments[2].range, None);
+    }
+
+    #[test]
+    fn each_segment_keeps_its_own_init_section() {
+        let parsed = parse(
+            "#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:1,\n1.m4s\n\
+             #EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:1,\n2.m4s\n",
+        );
+        let init = |i: usize| &parsed.segments[i].init.as_ref().unwrap().url;
+        assert_eq!(init(0), "https://cdn.example.com/v/a.mp4");
+        assert_eq!(init(1), "https://cdn.example.com/v/b.mp4");
+    }
+
+    #[test]
+    fn unsupported_encryption_is_noticed() {
+        let sample_aes = parse("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:1,\n1.ts\n");
+        assert_eq!(
+            sample_aes.unsupported_encryption.as_deref(),
+            Some("SAMPLE-AES")
+        );
+        let drm = parse(
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"skd://k\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n\
+             #EXTINF:1,\n1.ts\n",
+        );
+        assert!(drm.unsupported_encryption.is_some());
+        let either = parse(
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n\
+             #EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\",KEYFORMAT=\"x\"\n\
+             #EXTINF:1,\n1.ts\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:1,\n2.ts\n",
+        );
+        assert_eq!(either.unsupported_encryption, None);
+        assert!(either.segments[0].key.is_some());
+        assert!(either.segments[1].key.is_none());
     }
 
     #[test]

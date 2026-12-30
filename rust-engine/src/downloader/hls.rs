@@ -1,0 +1,294 @@
+//! Downloads HLS playlists: segments in parallel, then one file per track.
+
+use futures::{StreamExt, TryStreamExt, stream};
+use reqwest::Client;
+use reqwest::header::HeaderMap;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::Mutex;
+
+use super::error::{DownloadError, Result};
+use super::progress::{Progress, Update, rate};
+use super::workspace::Workspace;
+use super::{fetch, mux};
+use crate::hls::{
+    InitSection, KeySpec, MediaPlaylist, Segment, decrypt_aes128_cbc, is_master_playlist,
+    parse_media_playlist, select_streams,
+};
+
+/// Saves the playlist's stream to the workspace's output file and returns its size.
+pub async fn download(
+    progress: Progress<'_>,
+    headers: &HeaderMap,
+    quality: &str,
+    audio_only: bool,
+    workspace: &Workspace,
+) -> Result<u64> {
+    progress
+        .report(
+            "preparing",
+            Update {
+                percent: Some(0.0),
+                msg: Some("플레이리스트 분석 중"),
+                ..Update::default()
+            },
+        )
+        .await;
+    let playlists = load_playlists(progress, headers, quality, audio_only).await?;
+    let tracks = download_tracks(progress, headers, playlists, workspace).await?;
+
+    let output = workspace.part();
+    if audio_only {
+        mux::audio(&tracks[0], output).await?;
+    } else {
+        mux::video(&tracks[0], tracks.get(1).map(PathBuf::as_path), output).await?;
+    }
+    let meta = tokio::fs::metadata(output)
+        .await
+        .map_err(|e| DownloadError::Io("파일 확인", e))?;
+    Ok(meta.len())
+}
+
+/// The media playlist to save, followed by its separate audio track, if there is one.
+pub(super) async fn load_playlists(
+    progress: Progress<'_>,
+    headers: &HeaderMap,
+    quality: &str,
+    audio_only: bool,
+) -> Result<Vec<MediaPlaylist>> {
+    let client = &progress.state.client;
+    let (text, base) = fetch::text(client, progress.url, headers).await?;
+    if !is_master_playlist(&text) {
+        return Ok(vec![usable(parse_media_playlist(&text, &base))?]);
+    }
+
+    let streams = select_streams(&text, &base, quality).ok_or(DownloadError::NoPlayableStream)?;
+    let urls = match streams.audio {
+        Some(audio) if audio_only => vec![audio],
+        Some(audio) => vec![streams.main, audio],
+        None => vec![streams.main],
+    };
+    let mut playlists = Vec::new();
+    for url in urls {
+        let (text, base) = fetch::text(client, &url, headers).await?;
+        playlists.push(usable(parse_media_playlist(&text, &base))?);
+    }
+    Ok(playlists)
+}
+
+/// Refuses playlists that would end up as a broken or incomplete file.
+fn usable(playlist: MediaPlaylist) -> Result<MediaPlaylist> {
+    if let Some(method) = playlist.unsupported_encryption {
+        return Err(DownloadError::EncryptionUnsupported(method));
+    }
+    if playlist.live {
+        return Err(DownloadError::LiveUnsupported);
+    }
+    if playlist.segments.is_empty() {
+        return Err(DownloadError::EmptyPlaylist);
+    }
+    Ok(playlist)
+}
+
+/// Fetches and decrypts pieces of a playlist. Keys and init sections are shared by many
+/// segments, so each is requested once.
+struct Fetcher<'a> {
+    client: &'a Client,
+    headers: &'a HeaderMap,
+    keys: Mutex<HashMap<String, [u8; 16]>>,
+}
+
+impl Fetcher<'_> {
+    async fn key(&self, url: &str) -> Result<[u8; 16]> {
+        let mut keys = self.keys.lock().await;
+        if let Some(key) = keys.get(url) {
+            return Ok(*key);
+        }
+        let raw = fetch::bytes(self.client, url, self.headers, None).await?;
+        let key = <[u8; 16]>::try_from(raw).map_err(|_| DownloadError::Decrypt)?;
+        keys.insert(url.to_string(), key);
+        Ok(key)
+    }
+
+    async fn decrypt(&self, data: &[u8], spec: &KeySpec) -> Result<Vec<u8>> {
+        let key = self.key(&spec.uri).await?;
+        decrypt_aes128_cbc(data, &key, &spec.iv).ok_or(DownloadError::Decrypt)
+    }
+
+    async fn segment(&self, segment: &Segment) -> Result<Vec<u8>> {
+        let raw = fetch::bytes(self.client, &segment.url, self.headers, segment.range).await?;
+        match &segment.key {
+            Some(spec) => self.decrypt(&raw, spec).await,
+            None => Ok(raw),
+        }
+    }
+
+    async fn init(&self, init: &InitSection) -> Result<Vec<u8>> {
+        let raw = fetch::bytes(self.client, &init.url, self.headers, init.range).await?;
+        // Some servers list a key before the init section but do not encrypt it.
+        let plain = matches!(raw.get(4..8), Some(b"ftyp" | b"styp" | b"moov"));
+        match &init.key {
+            Some(spec) if !plain => self.decrypt(&raw, spec).await,
+            _ => Ok(raw),
+        }
+    }
+}
+
+/// Downloads every playlist and returns one playable file for each.
+pub(super) async fn download_tracks(
+    progress: Progress<'_>,
+    headers: &HeaderMap,
+    playlists: Vec<MediaPlaylist>,
+    workspace: &Workspace,
+) -> Result<Vec<PathBuf>> {
+    let dir = workspace.dir().await?;
+    let fetcher = Fetcher {
+        client: &progress.state.client,
+        headers,
+        keys: Mutex::default(),
+    };
+    let concurrency = progress.state.settings.read().await.hls_concurrency;
+    let segments: Vec<(PathBuf, &Segment)> = playlists
+        .iter()
+        .enumerate()
+        .flat_map(|(track, playlist)| {
+            let segments = playlist.segments.iter().enumerate();
+            segments.map(move |(i, segment)| (segment_path(dir, track, i), segment))
+        })
+        .collect();
+    let total = segments.len() as u64;
+    let done = AtomicU64::new(0);
+    let bytes = AtomicU64::new(0);
+    let start = Instant::now();
+
+    stream::iter(segments)
+        .map(|(path, segment)| {
+            let (fetcher, done, bytes) = (&fetcher, &done, &bytes);
+            async move {
+                let data = fetcher.segment(segment).await?;
+                write(&path, &data).await?;
+                let size = data.len() as u64;
+                let bytes = bytes.fetch_add(size, Ordering::Relaxed) + size;
+                let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if done == 1 || done.is_multiple_of(4) || done == total {
+                    progress
+                        .report(
+                            "downloading",
+                            Update {
+                                percent: Some(done as f64 / total as f64 * 98.0),
+                                speed: Some(rate(bytes, start)),
+                                eta: Some((total - done) as f64 / rate(done, start).max(0.01)),
+                                downloaded: Some(bytes),
+                                total: Some((bytes as f64 / done as f64 * total as f64) as u64),
+                                msg: None,
+                            },
+                        )
+                        .await;
+                }
+                Ok::<_, DownloadError>(())
+            }
+        })
+        .buffer_unordered(concurrency)
+        // Without the box the compiler cannot prove that the job is `Send`.
+        .boxed()
+        .try_collect::<()>()
+        .await?;
+
+    let bytes = bytes.into_inner();
+    progress
+        .report(
+            "postprocessing",
+            Update {
+                percent: Some(99.0),
+                eta: Some(0.0),
+                downloaded: Some(bytes),
+                total: Some(bytes),
+                msg: Some("ffmpeg 병합 중"),
+                ..Update::default()
+            },
+        )
+        .await;
+    let mut files = Vec::new();
+    for (track, playlist) in playlists.iter().enumerate() {
+        files.push(join_segments(&fetcher, dir, track, playlist).await?);
+    }
+    Ok(files)
+}
+
+fn segment_path(dir: &Path, track: usize, index: usize) -> PathBuf {
+    dir.join(format!("{track}_{index:06}.seg"))
+}
+
+/// Joins a track's segments, each run of them behind the init section it belongs to.
+async fn join_segments(
+    fetcher: &Fetcher<'_>,
+    dir: &Path,
+    track: usize,
+    playlist: &MediaPlaylist,
+) -> Result<PathBuf> {
+    // Compared by content: playlists often repeat one init section under several addresses.
+    let mut runs: Vec<(Vec<u8>, Vec<PathBuf>)> = Vec::new();
+    let mut current: Option<&Option<InitSection>> = None;
+    for (i, segment) in playlist.segments.iter().enumerate() {
+        if current != Some(&segment.init) {
+            current = Some(&segment.init);
+            let init = match &segment.init {
+                Some(init) => fetcher.init(init).await?,
+                None => Vec::new(),
+            };
+            if runs.last().is_none_or(|(last, _)| *last != init) {
+                runs.push((init, Vec::new()));
+            }
+        }
+        if let Some((_, paths)) = runs.last_mut() {
+            paths.push(segment_path(dir, track, i));
+        }
+    }
+
+    let single = runs.len() == 1;
+    let mut files = Vec::new();
+    for (i, (init, segments)) in runs.iter().enumerate() {
+        let joined = dir.join(format!("{track}_{i}.joined"));
+        concat(init, segments, &joined).await?;
+        if single || init.is_empty() {
+            files.push(joined);
+            continue;
+        }
+        // An MP4 file can hold only one init section, so each run becomes MPEG-TS first.
+        let ts = dir.join(format!("{track}_{i}.ts"));
+        mux::mpegts(&joined, &ts).await?;
+        let _ = tokio::fs::remove_file(&joined).await;
+        files.push(ts);
+    }
+    if single {
+        return Ok(files.remove(0));
+    }
+    let output = dir.join(format!("{track}.ts"));
+    concat(&[], &files, &output).await?;
+    Ok(output)
+}
+
+async fn write(path: &Path, data: &[u8]) -> Result<()> {
+    tokio::fs::write(path, data)
+        .await
+        .map_err(|e| DownloadError::Io("세그먼트 저장", e))
+}
+
+/// Writes `head` and then the files, deleting each one as soon as it is copied.
+async fn concat(head: &[u8], files: &[PathBuf], output: &Path) -> Result<()> {
+    let copy = async {
+        let mut out = tokio::fs::File::create(output).await?;
+        out.write_all(head).await?;
+        for path in files {
+            let mut input = tokio::fs::File::open(path).await?;
+            tokio::io::copy(&mut input, &mut out).await?;
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        out.flush().await
+    };
+    copy.await
+        .map_err(|e| DownloadError::Io("세그먼트 병합", e))
+}

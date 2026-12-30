@@ -14,11 +14,11 @@ The full policy is in [AGENTS.md](AGENTS.md#project-scope--read-this-before-plan
 For a change that isn't obvious, open an issue about the approach first. Keep a pull request
 minimal: one feature, with a sensible default rather than a new setting where possible.
 
-Users build from `master`, so a pull request must be release-ready exactly as merged.
+Every merge to `master` is published as the Docker image, so a pull request must be release-ready exactly as merged.
 
 ## Building and running locally
 
-- **With Docker:** `./mangogreen setup` builds and starts your working copy.
+- **With Docker:** `./mangogreen setup` builds and starts your changes.
 - **Without Docker:** see [rust-engine/README.md](rust-engine/README.md). You need Rust, a C
   compiler and `make`.
 - **Extension:** see [extension-firefox/README.md](extension-firefox/README.md).
@@ -38,8 +38,8 @@ node --test extension-firefox/tests/*.test.cjs
 After changing the Docker image, `compose.yaml` or `mangogreen`, run these yourself too:
 
 ```bash
-docker compose build
-rust-engine/docker-check.sh mangogreen-downloader
+./mangogreen setup && ./mangogreen doctor
+rust-engine/docker-check.sh
 ```
 
 ## Documentation

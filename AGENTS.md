@@ -65,13 +65,15 @@ cargo test --workspace --locked
 node --test extension-firefox/tests/*.test.cjs
 ```
 
-These run in CI (`.github/workflows/rust.yml`) on every pull request. After changing the Docker
-image, `compose.yaml` or `mangogreen`, also run `docker compose build` and
-`rust-engine/docker-check.sh mangogreen-downloader`, which CI does not run. All of them must pass.
+These run in CI (`.github/workflows/rust.yml`) on every pull request. After changing
+`compose.yaml` or `mangogreen`, also run `./mangogreen setup`, `./mangogreen doctor` and
+`rust-engine/docker-check.sh`, which CI does not run. All of them must pass.
 Tests must not use the network. `rust-engine/check-sites.sh` checks the real sites by hand.
 
-CI does not publish Docker images or releases. Users build from master, so a PR must
-be release-ready exactly as merged.
+`.github/workflows/image.yml` publishes `ghcr.io/acee90/mangogreen-downloader` (amd64 and arm64)
+from every push to master that changes the engine, so a PR must be release-ready exactly as
+merged. Pull requests that change how the image is made build and check it on both architectures.
+`./mangogreen setup` pulls that image, and builds instead when the engine's code differs from master.
 
 ## Commit messages
 

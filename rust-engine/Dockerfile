@@ -15,6 +15,9 @@ COPY rust-engine rust-engine
 RUN cargo build --release --locked -p mangogreen-engine
 
 FROM alpine:3.23
+LABEL org.opencontainers.image.source=https://github.com/acee90/mangogreen-downloader \
+      org.opencontainers.image.description="MangoGreen Downloader: 영상과 음악을 내 컴퓨터에 저장하는 다운로더" \
+      org.opencontainers.image.licenses=AGPL-3.0-only
 RUN apk add --no-cache su-exec
 COPY --from=ffmpeg /out/ /usr/local/bin/
 COPY --from=engine /build/target/release/mangogreen-engine /usr/local/bin/

@@ -2,13 +2,16 @@
 
 mod chzzk;
 mod dailymotion;
+mod facebook;
 mod generic;
 mod reddit;
 mod soop;
 mod soundcloud;
 mod streamable;
+mod tiktok;
 mod twitch;
 mod vimeo;
+mod x;
 mod youtube;
 
 use regex::Regex;
@@ -19,12 +22,15 @@ use crate::Extractor;
 static SITES: &[&dyn Extractor] = &[
     &chzzk::Chzzk,
     &dailymotion::Dailymotion,
+    &facebook::Facebook,
     &reddit::Reddit,
     &soop::Soop,
     &soundcloud::SoundCloud,
     &streamable::Streamable,
+    &tiktok::TikTok,
     &twitch::Twitch,
     &vimeo::Vimeo,
+    &x::X,
     &youtube::YouTube,
 ];
 
@@ -92,6 +98,21 @@ mod tests {
             "https://api.soundcloud.com/tracks/123998367?secret_token=s-8Pjrp",
             "https://w.soundcloud.com/player/?visual=true&url=https%3A//api.soundcloud.com/tracks/1",
             "https://chzzk.naver.com/live/c68b8ef525fb3d2fa146344d84991753",
+            "https://x.com/a/status/1577719286659006464?s=20",
+            "https://mobile.twitter.com/i/web/status/1577719286659006464/video/2",
+            "https://www.tiktok.com/@a.b/video/7047596209028074758?lang=ko",
+            "https://www.tiktok.com/embed/v2/7047596209028074758",
+            "https://www.tiktokv.com/share/video/7668090902816017671/",
+            "https://vm.tiktok.com/ZTR45GpSF/",
+            "https://www.tiktok.com/t/ZTRC5xgJp",
+            "https://www.facebook.com/cnn/videos/10155529876156509/",
+            "https://www.facebook.com/a/videos/some-title/10155529876156509",
+            "https://www.facebook.com/watch/?ref=x&v=647537299265662",
+            "https://m.facebook.com/watch?v=647537299265662",
+            "https://www.facebook.com/reel/1195289147628387",
+            "https://www.facebook.com/share/v/1AbC-d/",
+            "https://fb.watch/aBc_1/",
+            "https://www.facebook.com/plugins/video.php?width=5&href=https%3A%2F%2Fwww.facebook.com%2Fa%2Fvideos%2F1%2F",
         ] {
             assert!(find(&parse(address)).is_some(), "{address}");
         }
@@ -121,6 +142,14 @@ mod tests {
             "https://www.youtube.com/embed/videoseries?list=PL1",
             "https://youtu.be/",
             "https://notyoutube.com/watch?v=jNQXAC9IVRw",
+            "https://x.com/a",
+            "https://netflix.com/a/status/1",
+            "https://x.com/i/spaces/1OwxWwQOPlNxQ",
+            "https://www.tiktok.com/@a.b",
+            "https://www.tiktok.com/@a.b/photo/7047596209028074758",
+            "https://www.facebook.com/cnn",
+            "https://www.facebook.com/a/posts/10153664894881749",
+            "https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fexample.com%2F",
         ] {
             assert!(find(&parse(address)).is_none(), "{address}");
         }

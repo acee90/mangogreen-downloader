@@ -272,3 +272,17 @@ test('helper utilities normalize URLs, format sizes/durations, and shorten names
   assert.equal(formatPercent(120), '100.0%');
   assert.equal(shortDisplayName('https://cdn.example.com/path/my%20video.mp4?token=1'), 'my video.mp4');
 });
+
+test('login details go only to this computer or over https', () => {
+  const item = { url: 'https://cdn.example.com/a.mp4', kind: 'video',
+    headers: { Referer: 'https://example.com/', Cookie: 'session=1', Authorization: 'Bearer x' } };
+  const sent = (serverUrl) => Object.keys(
+    buildEngineAddPayload(item, { serverUrl }, '').ytdl_options_overrides.http_headers);
+  for (const url of ['http://127.0.0.1:8081', 'http://localhost:8081', 'http://[::1]:8081', 'https://nas.example.com']) {
+    assert.deepEqual(sent(url), ['Referer', 'Cookie', 'Authorization'], url);
+  }
+  for (const url of ['http://192.168.0.5:8081', 'http://localhost.example.org', 'not a url']) {
+    assert.deepEqual(sent(url), ['Referer'], url);
+  }
+  assert.equal(item.headers.Cookie, 'session=1');
+});

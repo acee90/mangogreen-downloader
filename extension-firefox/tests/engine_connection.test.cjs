@@ -37,7 +37,7 @@ function extension() {
     if (state.readFailure === 'timeout') throw new DOMException('Request aborted', 'AbortError');
     if (!state.online) throw new Error('Connection refused');
     return { ok: true, status: 200, json: async () => state.readFailure === 'invalid' ? {} :
-      ({ version: 'test', queue: [], done: [{ title: 'saved' }] }),
+      ({ version: 'test', queue: [], done: state.done || [{ title: 'saved' }] }),
       text: async () => '{"status":"ok"}' };
   }
   vm.runInNewContext(background, { browser, MediaMatcher, fetch, AbortController, URL, setTimeout, clearTimeout });
@@ -89,14 +89,40 @@ test('an unresponsive local engine times out without appearing to be asleep', as
   assert.equal(state.starts, 0);
 });
 
-test('retry wakes the local engine and sends only the failed download ID', async () => {
+test('retry sends a failed download again with its headers', async () => {
   const { state, send } = extension();
   const url = video.item.url;
+  const add = MediaMatcher.DEFAULT_SETTINGS.serverUrl + '/add';
+  const item = { ...video.item, headers: { Cookie: 'session=1' } };
+  assert.ok((await send('sendToEngine', { item, tabTitle: 'Title' })).ok);
   assert.ok((await send('retryEngineItem', { url })).ok);
   assert.equal(state.starts, 1);
-  assert.deepEqual(state.posts, [MediaMatcher.DEFAULT_SETTINGS.serverUrl + '/retry']);
-  assert.deepEqual(state.payloads, [{ id: url }]);
+  assert.deepEqual(state.posts, [add, add]);
+  assert.deepEqual(state.payloads[1], state.payloads[0]);
+  assert.equal(state.payloads[1].ytdl_options_overrides.http_headers.Cookie, 'session=1');
   state.failPost = true;
   assert.equal((await send('retryEngineItem', { url })).ok, false);
-  assert.equal(state.posts.length, 2);
+  assert.equal(state.posts.length, 3);
+});
+
+test('retry of a download added elsewhere sends its address and choices', async () => {
+  const { state, send } = extension();
+  state.online = true;
+  state.done = [{ url: 'https://example.org/page', download_type: 'audio', quality: '720', format: 'any' }];
+  await send('getEngineHistory');
+  assert.ok((await send('retryEngineItem', { url: 'https://example.org/page' })).ok);
+  assert.equal(state.payloads[0].url, 'https://example.org/page');
+  assert.equal(state.payloads[0].download_type, 'audio');
+  assert.equal(state.payloads[0].quality, '720');
+});
+
+test('pausing and resuming send the download ID to the engine', async () => {
+  const { state, send } = extension();
+  state.online = true;
+  const url = video.item.url;
+  assert.ok((await send('pauseEngineItem', { url })).ok);
+  assert.ok((await send('resumeEngineItem', { url })).ok);
+  const base = MediaMatcher.DEFAULT_SETTINGS.serverUrl;
+  assert.deepEqual(state.posts, [`${base}/pause`, `${base}/resume`]);
+  assert.deepEqual(state.payloads, [{ id: url }, { id: url }]);
 });

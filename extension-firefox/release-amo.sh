@@ -12,6 +12,8 @@ IGNORE_PATTERNS=(
   "*.sh"
   "README.md"
   "web-ext-artifacts/**"
+  "desktop/**"
+  "__pycache__/**"
 )
 
 DO_SIGN=0
@@ -54,6 +56,13 @@ if [[ "$DO_SIGN" == "1" && "$CHANNEL" != "listed" && "$CHANNEL" != "unlisted" ]]
   exit 1
 fi
 
+# 첫 공개 제출에는 소개 문구가 필요합니다. 심사용 엔진 주소를 채우기 전에는 제출하지 않습니다.
+METADATA="amo-source/amo-metadata.json"
+if [[ "$DO_SIGN" == "1" && "$CHANNEL" == "listed" ]] && grep -q 'TODO_ENGINE_URL' "${EXT_DIR}/${METADATA}"; then
+  echo "Error: ${METADATA}의 TODO_ENGINE_URL을 심사자가 엔진을 받을 수 있는 주소로 바꾸세요." >&2
+  exit 1
+fi
+
 if ! command -v web-ext >/dev/null 2>&1; then
   echo "Error: web-ext가 PATH에 없습니다. 'npm install -g web-ext'로 설치하세요." >&2
   exit 1
@@ -76,10 +85,17 @@ echo "=== 1. JS 문법 및 단위 테스트 ==="
 node --check media_matcher.js
 node --check background.js
 node --check sidebar.js
-node --test tests/media_matcher.test.cjs
+node --test tests/*.test.cjs
 
 echo "=== 2. web-ext lint ==="
 web-ext lint --ignore-files "${IGNORE_PATTERNS[@]}"
+
+VERSION="$(node -p 'require("./manifest.json").version')"
+SOURCE_ZIP="mangogreen-downloader-${VERSION}-source.zip"
+echo "=== 소스 묶음: ${SOURCE_ZIP} ==="
+rm -f "$SOURCE_ZIP"
+zip -qr "$SOURCE_ZIP" manifest.json background.js media_matcher.js sidebar.html sidebar.css sidebar.js icon.svg vendor
+zip -qj "$SOURCE_ZIP" amo-source/README.md
 
 echo "=== 3. web-ext build ==="
 web-ext build --overwrite-dest --ignore-files "${IGNORE_PATTERNS[@]}"
@@ -99,18 +115,11 @@ if [[ "$DO_SIGN" == "1" ]]; then
     echo "Error: .env에 FIREFOX_JWT_ISSUER / FIREFOX_JWT_SECRET가 없습니다." >&2
     exit 1
   fi
-  SIGN_ARGS=()
   # 압축된 vendor/hls.light.min.js가 있어 AMO 심사에 소스가 필요할 수 있습니다.
-  VERSION="$(node -p 'require("./manifest.json").version')"
-  SOURCE_ZIP="mangogreen-downloader-${VERSION}-source.zip"
-  if [[ -f "$SOURCE_ZIP" ]]; then
-    SIGN_ARGS+=(--upload-source-code "$SOURCE_ZIP")
-  else
-    echo "! ${SOURCE_ZIP}이 없어 소스 없이 제출합니다."
-  fi
+  SIGN_ARGS=(--upload-source-code "$SOURCE_ZIP")
   # 공개 채널은 사람이 심사할 수 있으므로 승인을 기다리지 않고 제출만 합니다.
   if [[ "$CHANNEL" == "listed" ]]; then
-    SIGN_ARGS+=(--approval-timeout 0)
+    SIGN_ARGS+=(--approval-timeout 0 --amo-metadata "$METADATA")
   fi
   echo "=== 4. web-ext sign (channel=${CHANNEL}) ==="
   web-ext sign \

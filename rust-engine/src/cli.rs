@@ -206,7 +206,9 @@ impl Engine {
                         .to_string(),
                 );
             }
-            eprintln!("이미 받는 중입니다.");
+            if text(entry, "status") != "paused" {
+                eprintln!("이미 받는 중입니다.");
+            }
         } else {
             if !get.again
                 && let Some(entry) = find(&history, "done", &get.url)
@@ -227,6 +229,13 @@ impl Engine {
         loop {
             let history = self.history().await?;
             if let Some(entry) = find(&history, "queue", &get.url) {
+                // Only a person can end a pause, so waiting could take forever.
+                if text(entry, "status") == "paused" {
+                    return Err(
+                        "일시정지된 다운로드입니다. 웹 화면에서 재개를 누른 뒤 다시 실행하세요."
+                            .to_string(),
+                    );
+                }
                 let tens = entry["percent"].as_f64().unwrap_or(0.0) as i32 / 10;
                 if tens > shown {
                     shown = tens;
@@ -411,6 +420,14 @@ mod tests {
         assert_eq!(engine.fetch(&request(&slow)).await, Ok(None));
         let other = engine.fetch(&request(&format!("{slow} --audio"))).await;
         assert!(other.is_err_and(|msg| msg.contains("다른 화질")));
+
+        let pause = engine.client.post(format!("{}/pause", engine.base));
+        let id = json!({ "id": format!("{files}/slow.mp4") });
+        assert!(pause.json(&id).send().await.unwrap().status().is_success());
+        let waited = request(&format!("get {files}/slow.mp4"));
+        let waiting = engine.fetch(&waited);
+        let waiting = tokio::time::timeout(Duration::from_secs(10), waiting).await;
+        assert!(waiting.unwrap().is_err_and(|msg| msg.contains("일시정지")));
 
         let settings = json!({ "done_retention_mode": "auto_clear_on_finish" });
         let post = engine.client.post(format!("{}/settings", engine.base));

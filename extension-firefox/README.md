@@ -15,28 +15,23 @@ Firefox 사이드바(`sidebar_action`)에서 현재 탭의 동영상/오디오 �
 
 ---
 
-## 2. 우분투에서 트레이와 로컬 엔진 설치하기
+## 2. 로컬 엔진 연결하기
 
-**MeTube로 받기**를 누르면 로컬 엔진이 켜지고 시스템 트레이에 MeTube 아이콘이 나타납니다. Firefox나 터미널을 닫아도 대기 중인 파일과 후처리까지 마칩니다. 자동 종료가 켜져 있으면 대기열이 비고 약 15초 후 엔진과 트레이가 함께 종료됩니다.
-
-최초 한 번, 확장 사이드바의 **설정 → 확장 Origin → 복사**를 누르세요. 저장소 루트에서 아래 예시 주소를 복사한 값으로 바꿔 실행합니다. 저장소의 Python 환경과 웹 화면을 아직 준비하지 않았다면 먼저 `uv sync --frozen`을 실행하고, `ui/`에서 `pnpm install --frozen-lockfile`과 `pnpm run build`를 실행하세요.
+저장소 루트에서 한 번만 실행합니다. Python은 필요하지 않습니다.
 
 ```bash
-bash extension-firefox/desktop/install.sh 'moz-extension://00000000-0000-0000-0000-000000000000'
+(cd rust-engine && cargo build --release && ./build-ffmpeg.sh)
+./install-desktop-app.sh
 ```
 
-상단 트레이의 **MeTube** 아이콘을 누르면 엔진 상태와 현재 한도가 표시됩니다.
+이후 **MeTube로 받기**를 누르면 로컬 엔진이 자동으로 켜집니다. Firefox를 닫아도 다운로드는 끝까지 이어집니다. `desktop-tauri`를 빌드해 두었다면 트레이 아이콘도 함께 나타납니다.
 
-- 이전 버전의 임시 확장이 열려 있으면 `about:debugging#/runtime/this-firefox`에서 확장을 **새로 고침**하세요. Firefox가 로컬 앱 연결을 물으면 MeTube 시작 도우미(`org.metube.engine`)를 허용하세요.
-- Firefox 사이드바의 **설정 → 로컬 엔진**과 트레이의 **설정**에서 같은 값을 바꿀 수 있습니다. **최대 동시 다운로드**는 기본 2개이며 1~5개 중 선택한 값이 다음 엔진 시작부터 적용됩니다. **다운로드 완료 후 자동 종료**는 기본으로 켜져 있습니다. 이 옵션을 끄면 대기열이 비어도 엔진과 아이콘이 남습니다. 엔진이 꺼져 있어도 Firefox에서 설정을 바꿀 수 있습니다.
-- 트레이의 **종료 (Quit)**를 누르면 진행 중인 다운로드도 바로 중단하고 트레이와 엔진이 함께 종료됩니다. 저장된 대기열은 다음 시작 때 다시 처리합니다. **작업 후 중지**나 **작업 후 다시 시작**을 선택하면 대기열이 끝날 때까지 기다립니다.
-- 사이드바를 열어 둔 상태에서도 엔진은 쉴 수 있습니다. **완료 기록 불러오기**, **MeTube 웹 UI 열기**, **연결 확인**은 엔진을 깨웁니다. **직접 받기**는 Firefox가 처리합니다.
-- 로그인 시 저장된 대기열을 복원합니다. 방송 시작을 기다리는 항목, 수동 시작 대기 항목, 활성 구독이나 예약된 야간 업데이트가 있으면 엔진은 해당 작업을 위해 실행 상태를 유지합니다.
-- 기존 터미널 엔진이 같은 포트를 쓰고 있으면 새 엔진이 기다립니다. 다운로드를 마친 뒤 기존 엔진을 종료하면 새 엔진이 이어받고 트레이 아이콘이 나타납니다.
+- Firefox가 로컬 앱 연결을 물으면 `org.metube.engine`을 허용하세요.
+- **설정 → 로컬 엔진**에서 최대 동시 다운로드 수를 바꿀 수 있습니다. 엔진이 꺼져 있어도 저장됩니다.
+- 엔진은 스스로 종료되지 않습니다. 트레이의 **종료**를 누르거나 `pkill metube-rust-eng`를 실행하세요.
+- 저장소를 옮기면 `./install-desktop-app.sh`를 다시 실행하세요.
 
-기본 주소는 `http://127.0.0.1:8081`, 저장 폴더는 `~/Downloads/metube`입니다. 서비스는 설치할 때 지정한 Firefox 확장 주소에서 오는 요청을 허용합니다. 확장 주소가 바뀌면 새 주소로 설치 명령을 다시 실행한 뒤 트레이에서 **작업 후 다시 시작**을 누르세요.
-
-실행 기록은 `journalctl --user -u metube-engine.service -f`로 볼 수 있습니다. 서비스는 이 저장소를 사용하므로 저장소를 옮기면 새 위치에서 설치 명령을 다시 실행하세요. 자동 시작을 해제하고 종료하려면 `systemctl --user disable --now metube-engine.service metube-tray.service`를 실행하세요.
+기본 주소는 `http://127.0.0.1:8081`, 저장 폴더는 `~/Downloads/metube`입니다.
 
 ---
 
@@ -57,5 +52,4 @@ bash extension-firefox/desktop/install.sh 'moz-extension://00000000-0000-0000-00
 
 ```bash
 node --test extension-firefox/tests/*.test.cjs
-uv run pytest extension-firefox/tests/test_desktop_engine.py
 ```

@@ -20,7 +20,6 @@
   const checkHealthBtn = document.getElementById('checkHealthBtn');
   const localEngineSettings = document.getElementById('localEngineSettings');
   const engineLimit = document.getElementById('engineLimit');
-  const engineAutoShutdown = document.getElementById('engineAutoShutdown');
   const engineSettingsStatus = document.getElementById('engineSettingsStatus');
   const qualitySelect = document.getElementById('qualitySelect');
   const formatSelect = document.getElementById('formatSelect');
@@ -92,7 +91,6 @@
     const limits = new Set([1, 2, 3, 4, 5, settings.max_concurrent_downloads]);
     engineLimit.replaceChildren(...Array.from(limits, (value) => new Option(`${value}개`, String(value))));
     engineLimit.value = String(settings.max_concurrent_downloads);
-    engineAutoShutdown.checked = settings.auto_shutdown;
   }
 
   async function updateEngineSettings(change) {
@@ -1146,9 +1144,6 @@
   });
   engineLimit.addEventListener('change', () => {
     updateEngineSettings({ key: 'max_concurrent_downloads', value: Number(engineLimit.value) });
-  });
-  engineAutoShutdown.addEventListener('change', () => {
-    updateEngineSettings({ key: 'auto_shutdown', value: engineAutoShutdown.checked });
   });
 
   clearBtn.addEventListener('click', async () => {

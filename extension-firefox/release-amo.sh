@@ -6,7 +6,6 @@ REPO_ROOT="$(cd "${EXT_DIR}/.." && pwd)"
 
 IGNORE_PATTERNS=(
   "tests/**"
-  "desktop/**"
   "amo-source/**"
   "*.zip"
   "*.xpi"

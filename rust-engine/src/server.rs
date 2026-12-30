@@ -13,11 +13,11 @@ use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::ServeFile;
 use url::Url;
 
-use crate::downloader;
+use crate::downloader::{self, PAUSED};
 use crate::models::{
-    AddRequest, AppState, Config, DeleteRequest, DownloadEntry, HistoryResponse,
-    UpdateSettingsRequest, derive_base_name_and_ext, expand_tilde_path, normalize_retention_mode,
-    now_nanos,
+    AddRequest, AppState, Config, DeleteRequest, DownloadEntry, HistoryResponse, JobRequest,
+    QueueStore, UpdateSettingsRequest, derive_base_name_and_ext, expand_tilde_path, is_speed_limit,
+    normalize_retention_mode, now_nanos,
 };
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
@@ -37,6 +37,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/history", get(get_history))
         .route("/add", post(post_add))
         .route("/delete", post(post_delete))
+        .route("/pause", post(post_pause))
+        .route("/resume", post(post_resume))
         .route("/settings", get(get_settings).post(post_settings))
         .route("/file", get(get_file))
         .route("/open-folder", post(post_open_folder))
@@ -169,6 +171,7 @@ async fn get_version(State(state): State<AppState>) -> impl IntoResponse {
         "yt-dlp": "rust-hls",
         "can_open_folder": can_open_folder(),
         "download_dir_fixed": state.config.download_dir_fixed,
+        "host_download_dir": state.config.host_download_dir,
     }))
 }
 
@@ -234,12 +237,12 @@ async fn post_add(State(state): State<AppState>, Json(req): Json<AddRequest>) ->
         timestamp: now_nanos(),
     };
 
-    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    let (control, signals) = downloader::job_control();
     {
         let mut guard = state.store.write().await;
         guard.done.remove(&url_trimmed);
         guard.queue.insert(url_trimmed.clone(), entry);
-        guard.cancel_txs.insert(url_trimmed.clone(), cancel_tx);
+        guard.jobs.insert(url_trimmed.clone(), control);
     }
 
     let header_keys: Vec<&String> = req
@@ -255,7 +258,7 @@ async fn post_add(State(state): State<AppState>, Json(req): Json<AddRequest>) ->
 
     let bg_state = state.clone();
     tokio::spawn(async move {
-        downloader::run_download_job(bg_state, url_trimmed, req, cancel_rx).await;
+        downloader::run_download_job(bg_state, url_trimmed, req, signals).await;
     });
 
     (StatusCode::OK, Json(json!({ "status": "ok" })))
@@ -273,8 +276,8 @@ async fn post_delete(
         let mut guard = state.store.write().await;
         if req.location == "queue" {
             for id in &req.ids {
-                if let Some(tx) = guard.cancel_txs.remove(id) {
-                    let _ = tx.send(true);
+                if let Some(job) = guard.jobs.remove(id) {
+                    let _ = job.cancel.send(true);
                 }
                 guard.queue.remove(id);
             }
@@ -312,6 +315,41 @@ async fn post_delete(
     }
 
     (StatusCode::OK, Json(json!({ "status": "ok" })))
+}
+
+async fn post_pause(State(state): State<AppState>, Json(req): Json<JobRequest>) -> Response {
+    set_paused(&state, &req.id, true).await
+}
+
+async fn post_resume(State(state): State<AppState>, Json(req): Json<JobRequest>) -> Response {
+    set_paused(&state, &req.id, false).await
+}
+
+async fn set_paused(state: &AppState, id: &str, paused: bool) -> Response {
+    let refuse = |status, msg| (status, Json(json!({ "status": "error", "msg": msg })));
+    let mut guard = state.store.write().await;
+    let QueueStore { queue, jobs, .. } = &mut *guard;
+    let (Some(entry), Some(job)) = (queue.get_mut(id), jobs.get(id)) else {
+        return refuse(StatusCode::NOT_FOUND, "진행 중인 다운로드가 아닙니다.").into_response();
+    };
+    if paused && entry.status == "postprocessing" {
+        let msg = "파일로 합치는 중이라 일시정지할 수 없습니다.";
+        return refuse(StatusCode::CONFLICT, msg).into_response();
+    }
+    if paused != (entry.status == PAUSED) {
+        // Changed together with the switch, under one lock. The job reports the rest.
+        let (status, msg) = if paused {
+            (PAUSED, "일시정지됨")
+        } else {
+            ("preparing", "대기 중")
+        };
+        entry.status = status.to_string();
+        entry.msg = Some(msg.to_string());
+        entry.speed = None;
+        entry.eta = None;
+        job.pause.send_replace(paused);
+    }
+    Json(json!({ "status": "ok" })).into_response()
 }
 
 async fn get_settings(State(state): State<AppState>) -> impl IntoResponse {
@@ -365,6 +403,20 @@ async fn post_settings(
                 );
             }
             guard.download_dir = expanded.to_string_lossy().to_string();
+        }
+
+        if let Some(limit) = req.speed_limit_kbps {
+            if !is_speed_limit(limit) {
+                let msg = "속도 제한은 0(무제한) 또는 50~1000000 KB/s여야 합니다.";
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "status": "error", "msg": msg })),
+                );
+            }
+            if guard.speed_limit_kbps != limit {
+                guard.speed_limit_kbps = limit;
+                state.throttle.set(limit);
+            }
         }
 
         if let Some(max_c) = req.max_concurrent_downloads {
@@ -587,6 +639,33 @@ mod tests {
         let settings = state.settings.read().await;
         assert!(!settings.firefox_cookies);
         assert_ne!(settings.hls_concurrency, 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_speed_limit_is_checked_and_kept() {
+        let root =
+            std::env::temp_dir().join(format!("mangogreen-speed-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut config = Config::from_env();
+        config.host = "127.0.0.1".to_string();
+        config.state_dir = root.clone();
+        let app = build_router(AppState::new(config.clone()));
+        for (limit, expected) in [
+            (2048, StatusCode::OK),
+            (49, StatusCode::BAD_REQUEST),
+            (1_000_001, StatusCode::BAD_REQUEST),
+        ] {
+            let request = Request::post("/settings")
+                .header("host", "127.0.0.1")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "speed_limit_kbps": limit }).to_string()))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected, "{limit}");
+        }
+        let settings = crate::models::load_runtime_settings(&config);
+        assert_eq!(settings.speed_limit_kbps, 2048);
         std::fs::remove_dir_all(root).unwrap();
     }
 

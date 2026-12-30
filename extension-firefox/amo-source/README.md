@@ -1,6 +1,6 @@
 # MangoGreen Downloader — AMO source submission
 
-This archive contains the complete source tree for version 0.5.0 of the Firefox extension submitted to AMO.
+This archive contains the complete source tree for version 0.6.0 of the Firefox extension submitted to AMO.
 
 ## Files in the submitted extension
 
@@ -12,14 +12,14 @@ The sidebar also loads `vendor/hls.light.min.js`, the unmodified, minified HLS.j
 - Readable HLS.js source for the same release: https://github.com/video-dev/hls.js/tree/v1.7.4/src
 - HLS.js licence: https://github.com/video-dev/hls.js/blob/v1.7.4/LICENSE (Apache-2.0)
 
-The copy in `vendor/hls.light.min.js` is included byte-for-byte as the upstream distribution file. It is not modified or rebuilt by this extension.
+The copy in `vendor/hls.light.min.js` is included byte-for-byte as the upstream distribution file. It is not modified or rebuilt by this extension. SHA-256 (same as `dist/hls.light.min.js` in the `hls.js@1.7.4` npm package): `482cccb3a224554f64d8c2cf0d335dba4a3819bdb726afbfddfe15de4c277d82`.
 
 ## Reproducing the submitted extension package
 
 No build tools or dependency installation are required. Use the files in this archive as-is and create a ZIP with the extension files at the archive root, preserving the `vendor/` directory:
 
 ```sh
-zip -r mangogreen-downloader-0.5.0.zip \
+zip -r mangogreen-downloader-0.6.0.zip \
   manifest.json background.js media_matcher.js sidebar.html sidebar.css sidebar.js icon.svg \
   vendor/hls.light.min.js
 ```
@@ -32,4 +32,4 @@ The only third-party runtime library is HLS.js 1.7.4, supplied unmodified as its
 
 ## Runtime and data flow
 
-The extension detects media requests in the current Firefox tabs. When the user chooses **MangoGreen으로 받기**, it sends the chosen media URL, page title and applicable request headers to the MeTube server configured in the extension settings. The local engine can receive headers such as cookies and authorization values needed for that user-selected download. **직접 받기** uses Firefox's downloads API. The extension does not send browsing or download data to an analytics service.
+The extension detects media requests in the current Firefox tabs. When the user chooses **MangoGreen으로 받기**, it sends the chosen media URL, page title and applicable request headers to the engine configured in the extension settings, by default `http://127.0.0.1:8081` on the same computer. The engine is a separate program that the user installs and runs. It can receive the `Referer`, `Origin`, `User-Agent`, `Cookie` and `Authorization` headers of that one request. `Cookie` and `Authorization` are left out unless the engine is on this computer or uses HTTPS. Detected media and headers are kept in memory only; `storage.local` holds only the settings. **직접 받기** uses Firefox's downloads API. The extension does not send browsing or download data to an analytics service.

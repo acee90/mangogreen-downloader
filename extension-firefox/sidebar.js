@@ -110,10 +110,14 @@
       localEngineSettings.disabled = false;
     } catch {
       if (request !== engineSettingsRequest) return;
-      if (lastEngineSettings) showEngineSettings(lastEngineSettings);
-      localEngineSettings.disabled = !lastEngineSettings;
-      engineSettingsStatus.textContent = change ? '설정을 저장하지 못했습니다. 로컬 도우미 연결을 확인하세요.'
-        : '설정을 불러오지 못했습니다. 로컬 도우미 설치와 Firefox 연결 권한을 확인하세요.';
+      // Without the desktop helper, as with Docker, the engine's web page has these settings.
+      if (!lastEngineSettings) {
+        localEngineSettings.classList.add('hidden');
+        return;
+      }
+      showEngineSettings(lastEngineSettings);
+      localEngineSettings.disabled = false;
+      engineSettingsStatus.textContent = change ? '설정을 저장하지 못했습니다.' : '설정을 불러오지 못했습니다.';
     }
   }
 
@@ -784,6 +788,8 @@
         return { text: '페이지 분석 중', cls: 'downloading' };
       case 'preparing':
         return { text: '준비 중', cls: 'downloading' };
+      case 'paused':
+        return { text: '일시정지', cls: '' };
       case 'finished':
         return { text: '마무리 중', cls: 'downloading' };
       case 'error':
@@ -852,6 +858,7 @@
       } finally {
         pendingDownloadActions.delete(actionKey);
         button.textContent = label;
+        if (currentEntry) downloadNodes.get(JSON.stringify([where, url]))?.updatePause(currentEntry);
         downloadNodes.get(JSON.stringify([where, url]))?.setBusy();
       }
     }
@@ -860,6 +867,10 @@
       () => runAction('deleteEngineItem', remove, '처리 중…'));
     const retry = createDownloadActionButton('다시 받기',
       () => runAction('retryEngineItem', retry, '요청 중…'));
+    const pause = createDownloadActionButton('일시정지', () => {
+      const paused = currentEntry?.status === 'paused';
+      return runAction(paused ? 'resumeEngineItem' : 'pauseEngineItem', pause, '처리 중…');
+    });
     let currentEntry = null;
     const copyErr = createDownloadActionButton('에러 복사', async () => {
       if (!currentEntry) return;
@@ -882,13 +893,14 @@
         showAlert('클립보드 복사에 실패했습니다.', false);
       }
     });
-    actions.append(copyErr, retry, remove);
+    actions.append(copyErr, retry, pause, remove);
     footer.append(stats, actions);
     card.append(header, track, error, footer);
 
     function setBusy() {
       const state = String(pendingDownloadActions.has(actionKey));
       retry.setAttribute('aria-disabled', state);
+      pause.setAttribute('aria-disabled', state);
       remove.setAttribute('aria-disabled', state);
     }
 
@@ -901,6 +913,13 @@
       error,
       stats,
       retry,
+      pause,
+      updatePause(entry) {
+        // While an action runs, the button shows that.
+        if (!pendingDownloadActions.has(actionKey)) {
+          updateText(pause, entry.status === 'paused' ? '재개' : '일시정지');
+        }
+      },
       copyErr,
       setEntry(entry) { currentEntry = entry; },
       setBusy,
@@ -943,6 +962,8 @@
     updateText(card.stats, detail);
     card.retry.classList.toggle('hidden', !done || !failed);
     card.copyErr.classList.toggle('hidden', !done || !isError);
+    card.pause.classList.toggle('hidden', done || waiting || entry.status === 'postprocessing');
+    card.updatePause(entry);
     card.setBusy();
   }
 
@@ -987,7 +1008,7 @@
         : String(done.length);
       tabDownloadsBtn.textContent = offline ? '다운로드 현황' : `다운로드 현황 (${count})`;
       if (offline) {
-        addText('notice', 'empty-state', '로컬 엔진은 다운로드 요청 시 시작합니다.');
+        addText('notice', 'empty-state', '엔진이 꺼져 있습니다. 엔진을 켜면 다운로드 현황이 나옵니다.');
         const load = downloadNodes.get('load') || {
           node: createDownloadActionButton('완료 기록 불러오기', async () => {
             if (await prepareEngine()) {

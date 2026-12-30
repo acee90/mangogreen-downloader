@@ -3,6 +3,7 @@
 
   const MAX_ITEMS_PER_TAB = 50;
   const MAX_PENDING_REQUESTS = 500;
+  const MAX_SENT_PAYLOADS = 50;
   const HEALTH_TIMEOUT_MS = 3000;
   const PREVIEW_TTL_MS = 10 * 60 * 1000;
 
@@ -12,6 +13,8 @@
   const tabMedia = new Map();
   const tabLastPageKey = new Map();
   const startingEngines = new Map();
+  // Kept in memory only, so that a failed download can be sent again with its headers.
+  const sentPayloads = new Map();
   let lastCompleted = null;
 
   async function loadSettings() {
@@ -320,7 +323,7 @@
           return { ok: false, error: result?.error || '로컬 엔진을 시작하지 못했습니다.' };
         }
       } catch {
-        return { ok: false, error: '로컬 엔진을 시작할 수 없습니다. 데스크톱 설치와 Firefox의 연결 권한을 확인하세요.' };
+        return { ok: false, error: '엔진이 꺼져 있습니다. Docker로 설치했다면 compose.yaml이 있는 폴더에서 docker compose up -d를 실행하세요.' };
       }
       health = await checkEngineHealth(base, true);
       if (health.ok) {
@@ -345,6 +348,32 @@
     const effectiveSettings = Object.assign({}, currentSettings, settings || {});
     const base = MediaMatcher.normalizeServerUrl(effectiveSettings.serverUrl);
     const payload = MediaMatcher.buildEngineAddPayload(item, effectiveSettings, tabTitle);
+    const sentKey = `${base} ${payload.url}`;
+    sentPayloads.delete(sentKey);
+    sentPayloads.set(sentKey, payload);
+    if (sentPayloads.size > MAX_SENT_PAYLOADS) {
+      sentPayloads.delete(sentPayloads.keys().next().value);
+    }
+    return submitPayload(base, payload);
+  }
+
+  function retryEngineItem(serverUrl, url) {
+    const base = MediaMatcher.normalizeServerUrl(serverUrl || currentSettings.serverUrl);
+    let payload = sentPayloads.get(`${base} ${url}`);
+    if (!payload) {
+      const entry = lastCompleted?.base === base && lastCompleted.done.find((done) => done.url === url);
+      payload = {
+        url,
+        download_type: entry?.download_type || 'video',
+        quality: entry?.quality || 'best',
+        format: entry?.format || 'any',
+        custom_name_prefix: '',
+      };
+    }
+    return submitPayload(base, payload);
+  }
+
+  async function submitPayload(base, payload) {
     const ready = await prepareEngine(base);
     if (!ready.ok) {
       return ready;
@@ -601,8 +630,12 @@
         return postDownloadAction(message.serverUrl, 'delete', {
           ids: [message.url], where: message.where === 'done' ? 'done' : 'queue', delete_files: false,
         });
+      case 'pauseEngineItem':
+        return postDownloadAction(message.serverUrl, 'pause', { id: message.url });
+      case 'resumeEngineItem':
+        return postDownloadAction(message.serverUrl, 'resume', { id: message.url });
       case 'retryEngineItem':
-        return postDownloadAction(message.serverUrl, 'retry', { id: message.url });
+        return retryEngineItem(message.serverUrl, message.url);
       case 'sendToEngine':
         return sendToEngine(message);
       case 'directDownload':

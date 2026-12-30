@@ -1,5 +1,6 @@
 //! Runs queued downloads from the URL to the finished file.
 
+mod control;
 mod direct;
 mod error;
 mod fetch;
@@ -12,6 +13,7 @@ mod session;
 mod site;
 #[cfg(test)]
 mod tests;
+mod throttle;
 mod workspace;
 
 use std::path::PathBuf;
@@ -21,38 +23,40 @@ use url::Url;
 
 use crate::firefox::{self, Jar};
 use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos, url_extension};
+use control::{Gate, hold_place, wait_open, wait_until};
+pub use control::{JobControl, JobSignals, job_control};
 use error::{DownloadError, Result};
 pub use limiter::JobLimiter;
+pub use progress::PAUSED;
 use progress::Progress;
 use session::Session;
+pub use throttle::Throttle;
 use workspace::Workspace;
 
-pub async fn run_download_job(
-    state: AppState,
-    url: String,
-    req: AddRequest,
-    mut cancel_rx: watch::Receiver<bool>,
-) {
-    let _permit = tokio::select! {
-        permit = state.limiter.acquire() => permit,
-        _ = wait_cancelled(&mut cancel_rx) => return,
-    };
+pub async fn run_download_job(state: AppState, url: String, req: AddRequest, signals: JobSignals) {
+    let JobSignals {
+        mut cancel,
+        mut pause,
+    } = signals;
+    let (gate_tx, gate) = watch::channel(Gate::default());
+    let place = hold_place(&state.limiter, &mut pause, gate_tx);
+    tokio::pin!(place);
+    tokio::select! {
+        _ = wait_open(&gate) => {}
+        _ = &mut place => return,
+        _ = wait_until(&mut cancel, true) => return,
+    }
 
     let download_dir = state.settings.read().await.download_path();
     let workspace = Workspace::new(&state.config.state_dir, &download_dir);
     let result = tokio::select! {
-        result = download_with_login(&state, &url, &req, &download_dir, &workspace) => Some(result),
-        _ = wait_cancelled(&mut cancel_rx) => None,
+        result = download_with_login(&state, &url, &req, &download_dir, &workspace, &gate) => Some(result),
+        _ = &mut place => None,
+        _ = wait_until(&mut cancel, true) => None,
     };
     workspace.clean().await;
     if let Some(result) = result {
-        finish(&state, url, result, &cancel_rx).await;
-    }
-}
-
-async fn wait_cancelled(rx: &mut watch::Receiver<bool>) {
-    if rx.wait_for(|cancelled| *cancelled).await.is_err() {
-        std::future::pending::<()>().await;
+        finish(&state, url, result, &cancel).await;
     }
 }
 
@@ -74,7 +78,7 @@ async fn finish(
             }
             return;
         }
-        guard.cancel_txs.remove(&url);
+        guard.jobs.remove(&url);
         let Some(mut entry) = guard.queue.remove(&url) else {
             return;
         };
@@ -127,8 +131,10 @@ async fn download_with_login(
     req: &AddRequest,
     download_dir: &std::path::Path,
     workspace: &Workspace,
+    gate: &watch::Receiver<Gate>,
 ) -> Result<(PathBuf, u64)> {
-    let first = match download(state, url, req, download_dir, workspace, None).await {
+    let progress = Progress::new(state, url, gate);
+    let first = match download(progress, req, download_dir, workspace, None).await {
         Err(e) if e.may_need_login() && !session::has_cookies(req) => e,
         result => return result,
     };
@@ -146,7 +152,7 @@ async fn download_with_login(
         Ok(jar) => Arc::new(jar),
         Err(e) => return failed(e.to_string()),
     };
-    match download(state, url, req, download_dir, workspace, Some(&jar)).await {
+    match download(progress, req, download_dir, workspace, Some(&jar)).await {
         // The page for users who are logged in can differ, so the first error says more.
         Err(e) if e.may_need_login() => failed(if jar.was_used() {
             "Firefox의 로그인으로도 받지 못했습니다.".to_string()
@@ -159,8 +165,7 @@ async fn download_with_login(
 
 /// Downloads the URL and returns the finished file and its size.
 async fn download(
-    state: &AppState,
-    url: &str,
+    progress: Progress<'_>,
     req: &AddRequest,
     download_dir: &std::path::Path,
     workspace: &Workspace,
@@ -171,7 +176,7 @@ async fn download(
         .map_err(|e| DownloadError::Io("다운로드 폴더 생성", e))?;
 
     let audio_only = req.download_type == "audio";
-    let progress = Progress::new(state, url);
+    let (state, url) = (progress.state, progress.id);
     let parsed = Url::parse(url).map_err(|e| DownloadError::InvalidUrl(e.to_string()))?;
     let media = url_extension(&parsed).filter(|ext| is_media_extension(ext));
 

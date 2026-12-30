@@ -61,7 +61,7 @@ When running the server from VS Code, downloads go to your user's Downloads fold
 
 ## Checks
 
-CI runs these on every push, and they must pass. Build the UI first, and run the
+CI does not run these, so run them yourself. They must pass. Build the UI first, and run the
 backend tests from the repository root.
 
 ```bash

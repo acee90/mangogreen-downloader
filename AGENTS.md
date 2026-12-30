@@ -52,7 +52,7 @@ README.
 ## Documentation: where content goes
 
 The README is synced verbatim to Docker Hub, which rejects descriptions over
-**25,000 bytes** (CI checks `wc -c README.md`). Rather than trimming prose to fit,
+**25,000 bytes** (check with `wc -c README.md`). Rather than trimming prose to fit,
 each kind of content has one home:
 
 - **README.md** — what MeTube is, the quick start, and the environment variable
@@ -100,8 +100,9 @@ uv run pytest app/tests/
 ```
 
 The Rust and extension checks run in CI (`.github/workflows/rust.yml`) on every pull
-request and push to master. The rest run in `.github/workflows/main.yml` on pushes to
-master only. All of them must pass.
+request. The frontend and backend checks do not run in CI: run them by hand when you
+change `ui/` or `app/`. After changing the Docker image, run `docker compose build` and
+`rust-engine/docker-check.sh metube-engine`. All of them must pass.
 
 The backend tests need no frontend build and can run from the repo root or
 from `app/`: `app/tests/conftest.py` points `BASE_DIR` at a stand-in UI

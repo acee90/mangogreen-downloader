@@ -45,7 +45,7 @@ fn ensure_engine_running() {
     let dl_dir = std::env::var("DOWNLOAD_DIR")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| format!("{home}/Downloads/metube"));
+        .unwrap_or_else(|| format!("{home}/Downloads/mangogreen"));
     let state_dir = std::env::var("STATE_DIR")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -108,7 +108,7 @@ fn open_download_folder() {
     let dl_dir = std::env::var("DOWNLOAD_DIR")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| format!("{home}/Downloads/metube"));
+        .unwrap_or_else(|| format!("{home}/Downloads/mangogreen"));
     let _ = std::fs::create_dir_all(&dl_dir);
     let _ = Command::new("xdg-open").arg(&dl_dir).spawn();
 }

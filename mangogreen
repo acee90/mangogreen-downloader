@@ -66,6 +66,28 @@ web_host() {
 }
 connects() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
 
+# if 안에서 부르므로 set -e가 듣지 않습니다. 실패할 수 있는 줄은 || return으로 끝냅니다.
+start() {
+  docker compose build || return
+  use_new_folder "$1" || return
+  # Docker가 만들면 root 소유가 됩니다.
+  mkdir -p "$1" || return
+  docker compose up -d --remove-orphans --wait
+}
+
+# 기본 폴더의 예전 이름은 metube입니다. 받은 파일과 기록을 이어 쓰도록 폴더 이름만 바꿉니다.
+use_new_folder() {
+  local new="$1" old="$HOME/Downloads/metube"
+  [[ "$new" == "$HOME/Downloads/mangogreen" && -d "$old/.metube" ]] || return 0
+  if [[ -e "$new" ]] && ! rmdir "$new" 2>/dev/null; then
+    echo "옮김: 하지 않았습니다. $old 와 $new 가 둘 다 있습니다. 이전 파일은 $old 에 그대로 있습니다."
+    return 0
+  fi
+  docker compose stop || return
+  mv "$old" "$new" || return
+  echo "옮김: $old → $new (받은 파일과 기록 포함)"
+}
+
 setup() {
   need_docker
   touch .env
@@ -100,20 +122,18 @@ setup() {
       ".env에 다른 포트를 적거나(예: MANGOGREEN_PORT=8091) 그 프로그램을 끄세요."
   fi
 
-  # Docker가 만들면 root 소유가 됩니다.
-  mkdir -p "$dir"
   echo "빌드하고 켭니다. 처음에는 5~15분 걸립니다. 중간에 끊겨도 다시 실행하면 이어집니다."
-  local up=(docker compose up -d --build --remove-orphans --wait)
   if [[ -t 2 ]]; then
-    "${up[@]}" || fail "켜지 못했습니다." "기록 보기: docker compose logs --tail 50"
+    start "$dir" || fail "켜지 못했습니다." "기록 보기: docker compose logs --tail 50"
   else
     # 에이전트나 스크립트에는 긴 빌드 기록이 방해만 됩니다.
     local log
     log="$(mktemp)"
-    if ! "${up[@]}" >"$log" 2>&1; then
+    if ! start "$dir" >"$log" 2>&1; then
       tail -n 30 "$log" >&2
       fail "켜지 못했습니다." "빌드 기록: $log" "실행 기록 보기: docker compose logs --tail 50"
     fi
+    grep '^옮김: ' "$log" || true
     rm -f "$log"
   fi
   echo "✓ 설치했습니다."

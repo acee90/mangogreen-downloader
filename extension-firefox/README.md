@@ -31,7 +31,7 @@ Firefox 사이드바(`sidebar_action`)에서 현재 탭의 동영상/오디오 �
 - 엔진은 스스로 종료되지 않습니다. 트레이의 **종료**를 누르거나 `pkill mangogreen-engi`를 실행하세요.
 - 저장소를 옮기거나 이름을 바꾸기 전(`metube-rust-engine`)에 설치했다면 `./install-desktop-app.sh`를 다시 실행하세요. 켜져 있는 이전 엔진은 `pkill -f metube-rust-engine`으로 끕니다.
 
-기본 주소는 `http://127.0.0.1:8081`, 저장 폴더는 `~/Downloads/metube`입니다.
+기본 주소는 `http://127.0.0.1:8081`, 저장 폴더는 `~/Downloads/mangogreen`입니다.
 
 ---
 

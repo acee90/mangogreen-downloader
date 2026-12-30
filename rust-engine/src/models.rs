@@ -45,7 +45,7 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-                PathBuf::from(home).join("Downloads").join("metube")
+                PathBuf::from(home).join("Downloads").join("mangogreen")
             });
 
         let download_dir_fixed =

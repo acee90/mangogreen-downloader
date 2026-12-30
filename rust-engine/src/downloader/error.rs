@@ -1,5 +1,8 @@
+use metube_extractor::ExtractError;
 use reqwest::StatusCode;
 use std::fmt;
+
+use crate::net::InternalAddress;
 
 /// Why a download failed. The `Display` text is what the UI shows, so all wording lives here.
 #[derive(Debug)]
@@ -10,6 +13,9 @@ pub enum DownloadError {
     Http(StatusCode),
     /// The connection failed, timed out or broke off.
     Network(String),
+    /// A website pointed to the local network.
+    InternalAddress,
+    Extract(ExtractError),
     NoPlayableStream,
     EmptyPlaylist,
     LiveUnsupported,
@@ -37,6 +43,18 @@ impl DownloadError {
     }
 }
 
+impl From<ExtractError> for DownloadError {
+    fn from(e: ExtractError) -> Self {
+        match e {
+            ExtractError::Http(status) => {
+                StatusCode::from_u16(status).map_or(Self::Extract(e), Self::Http)
+            }
+            ExtractError::Network(e) => Self::Network(e),
+            e => Self::Extract(e),
+        }
+    }
+}
+
 impl From<reqwest::Error> for DownloadError {
     fn from(e: reqwest::Error) -> Self {
         // Stream URLs often carry access tokens, so they stay out of messages and history.
@@ -44,6 +62,9 @@ impl From<reqwest::Error> for DownloadError {
         let mut text = e.to_string();
         let mut source = std::error::Error::source(&e);
         while let Some(cause) = source {
+            if cause.is::<InternalAddress>() {
+                return Self::InternalAddress;
+            }
             text = cause.to_string();
             source = cause.source();
         }
@@ -73,7 +94,27 @@ impl fmt::Display for DownloadError {
                 write!(f, "{hint} (HTTP {})", status.as_u16())
             }
             Self::Network(e) => write!(f, "연결 실패: {e}"),
-            Self::NoPlayableStream => f.write_str("재생 가능한 HLS 스트림을 찾지 못했습니다."),
+            Self::InternalAddress => {
+                f.write_str("내부망 주소라서 연결하지 않았습니다.")
+            }
+            Self::Extract(e) => match e {
+                ExtractError::LoginRequired => {
+                    f.write_str("로그인이 필요하거나 볼 권한이 없는 영상입니다.")
+                }
+                ExtractError::GeoRestricted => f.write_str("이 지역에서는 볼 수 없는 영상입니다."),
+                ExtractError::NotFound => {
+                    f.write_str("영상을 찾을 수 없습니다. 삭제되었거나 주소가 잘못되었습니다.")
+                }
+                ExtractError::Unsupported(what) => {
+                    write!(f, "이 사이트에서 아직 지원하지 않는 형식입니다 ({what}).")
+                }
+                ExtractError::SiteChanged(what) => write!(
+                    f,
+                    "페이지를 분석하지 못했습니다. 사이트 구조가 바뀌었을 수 있습니다 ({what})."
+                ),
+                ExtractError::Http(_) | ExtractError::Network(_) => write!(f, "{e}"),
+            },
+            Self::NoPlayableStream => f.write_str("재생 가능한 영상을 찾지 못했습니다."),
             Self::EmptyPlaylist => f.write_str("HLS 세그먼트가 비어 있습니다."),
             Self::LiveUnsupported => f.write_str(
                 "진행 중인 라이브 방송은 지원하지 않습니다. 방송이 끝난 뒤 다시보기를 받으세요.",

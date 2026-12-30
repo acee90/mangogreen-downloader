@@ -34,6 +34,16 @@ pub async fn video(input: &Path, audio: Option<&Path>, output: &Path) -> Result<
     }
 }
 
+/// Writes a WebM, which holds VP8, VP9 or AV1 with Opus or Vorbis.
+pub async fn webm(input: &Path, audio: Option<&Path>, output: &Path) -> Result<()> {
+    const COPY: &[&str] = &["-c", "copy", "-f", "webm"];
+    const COPY_BOTH: &[&str] = &["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-f", "webm"];
+    match audio {
+        Some(audio) => run(&[input, audio], COPY_BOTH, None, output).await,
+        None => run(&[input], COPY, None, output).await,
+    }
+}
+
 /// Writes an M4A. Only sound that M4A cannot hold is re-encoded, by a system ffmpeg.
 pub async fn audio(input: &Path, output: &Path) -> Result<()> {
     const COPY: &[&str] = &["-vn", "-c:a", "copy", "-f", "ipod"];

@@ -5,6 +5,7 @@ edition = "2024"
 description = "Lightweight pure-Rust HLS/MP4 background download engine compatible with MeTube API"
 
 [dependencies]
+async-trait = "0.1"
 aes = "0.8"
 axum = "0.8"
 cbc = "0.1"

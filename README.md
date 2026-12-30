@@ -106,7 +106,8 @@ Firefox AMO 서명용 자격 증명(`FIREFOX_JWT_ISSUER`, `FIREFOX_JWT_SECRET`)�
 
 ```bash
 # Infisical로 비밀키를 주입해 AMO 릴리스 스크립트 실행
-infisical run --env=dev -- ./extension-firefox/release-amo.sh
+# 채널은 unlisted(직접 배포) 또는 listed(AMO 공개) 중에서 선택
+infisical run --env=dev -- ./extension-firefox/release-amo.sh --sign --channel unlisted
 ```
 
 ---

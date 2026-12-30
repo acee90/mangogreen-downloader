@@ -13,6 +13,7 @@ use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::ServeFile;
 use url::Url;
 
+use crate::auth;
 use crate::downloader::{self, PAUSED};
 use crate::models::{
     AddRequest, AppState, Config, DeleteRequest, DownloadEntry, HistoryResponse, JobRequest,
@@ -26,6 +27,9 @@ const ICON_SVG: &str = include_str!("../static/icon.svg");
 pub fn build_router(state: AppState) -> Router {
     let access = Access::new(&state.config);
     let cors = access.cors_layer();
+    let login = Router::new()
+        .route("/login", post(auth::post_login))
+        .with_state(state.auth.clone());
 
     Router::new()
         .route("/", get(get_index))
@@ -34,6 +38,7 @@ pub fn build_router(state: AppState) -> Router {
             get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON_SVG) }),
         )
         .route("/version", get(get_version))
+        .route("/logout", post(auth::post_logout))
         .route("/history", get(get_history))
         .route("/add", post(post_add))
         .route("/delete", post(post_delete))
@@ -42,7 +47,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/settings", get(get_settings).post(post_settings))
         .route("/file", get(get_file))
         .route("/open-folder", post(post_open_folder))
-        .with_state(state)
+        .with_state(state.clone())
+        .merge(login)
+        .layer(middleware::from_fn_with_state(
+            state.auth,
+            auth::require_login,
+        ))
         .layer(middleware::from_fn_with_state(access, refuse_other_sites))
         .layer(cors)
 }
@@ -165,9 +175,14 @@ async fn refuse_other_sites(
         .into_response()
 }
 
-async fn get_version(State(state): State<AppState>) -> impl IntoResponse {
+async fn get_version(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    const VERSION: &str = "rust-0.1.0";
+    if !state.auth.allows(&headers) {
+        return Json(json!({ "version": VERSION, "login_required": true }));
+    }
     Json(json!({
-        "version": "rust-0.1.0",
+        "version": VERSION,
+        "has_password": state.auth.is_on(),
         "yt-dlp": "rust-hls",
         "can_open_folder": can_open_folder(),
         "download_dir_fixed": state.config.download_dir_fixed,
@@ -768,6 +783,70 @@ mod tests {
         );
         assert!(!old_dir.join("영상 #1.mp4").exists());
         assert!(root.join("secret.mp4").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_password_closes_everything_but_the_login() {
+        let root = std::env::temp_dir().join(format!("mangogreen-login-{}", std::process::id()));
+        let mut config = Config::from_env();
+        config.password = crate::auth::Password::new("correct horse");
+        config.host_download_dir = Some("/home/me/videos".to_string());
+        config.state_dir = root.clone();
+        let app = build_router(AppState::new(config));
+        let send = async |method: &str, path: &str, cookie: &str, body: &str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "127.0.0.1:8081")
+                .header("content-type", "application/json")
+                .header("cookie", cookie)
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let cookie = response.headers().get("set-cookie").cloned();
+            let cookie = cookie.map(|value| value.to_str().unwrap().to_string());
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+            let body = String::from_utf8(body.unwrap().to_vec()).unwrap();
+            (status, body, cookie)
+        };
+
+        for (method, path) in [
+            ("GET", "/history"),
+            ("GET", "/settings"),
+            ("GET", "/file?id=a"),
+            ("GET", "//history"),
+            ("GET", "/version/"),
+            ("POST", "/add"),
+            ("POST", "/delete"),
+            ("POST", "/pause"),
+            ("POST", "/resume"),
+            ("POST", "/settings"),
+            ("POST", "/open-folder"),
+            ("POST", "/logout"),
+        ] {
+            let (status, ..) = send(method, path, "", "{}").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
+        assert_eq!(send("GET", "/", "", "").await.0, StatusCode::OK);
+        let (_, version, _) = send("GET", "/version", "", "").await;
+        assert!(version.contains(r#""login_required":true"#) && !version.contains("/home/me"));
+
+        let wrong = send("POST", "/login", "", r#"{"password":"no"}"#).await;
+        assert_eq!((wrong.0, wrong.2), (StatusCode::UNAUTHORIZED, None));
+        let right = r#"{"password":"correct horse"}"#;
+        let (status, body, cookie) = send("POST", "/login", "", right).await;
+        let cookie = cookie.unwrap();
+        assert_eq!(status, StatusCode::OK);
+        assert!(cookie.contains("HttpOnly; SameSite=Strict"));
+        let cookie = cookie.split(';').next().unwrap();
+        assert!(!body.contains(cookie.split_once('=').unwrap().1));
+        assert_eq!(send("GET", "/history", cookie, "").await.0, StatusCode::OK);
+        let (_, version, _) = send("GET", "/version", cookie, "").await;
+        assert!(version.contains("/home/me"));
+        let (_, _, cleared) = send("POST", "/logout", cookie, "").await;
+        assert!(cleared.unwrap().contains("Max-Age=0"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

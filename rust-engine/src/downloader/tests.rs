@@ -43,6 +43,7 @@ impl Bench {
             host_download_dir: None,
             state_dir: root.join("state"),
             cors_allowed_origins: String::new(),
+            password: Default::default(),
             firefox_allowed: true,
             max_concurrent_downloads: 3,
             hls_concurrency: 4,

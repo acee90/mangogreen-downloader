@@ -17,6 +17,8 @@
   const settingsBtn = document.getElementById('settingsBtn');
   const settingsDrawer = document.getElementById('settingsDrawer');
   const serverUrlInput = document.getElementById('serverUrlInput');
+  const engineLoginForm = document.getElementById('engineLoginForm');
+  const enginePasswordInput = document.getElementById('enginePasswordInput');
   const checkHealthBtn = document.getElementById('checkHealthBtn');
   const localEngineSettings = document.getElementById('localEngineSettings');
   const engineLimit = document.getElementById('engineLimit');
@@ -117,7 +119,7 @@
       }
       showEngineSettings(lastEngineSettings);
       localEngineSettings.disabled = false;
-      engineSettingsStatus.textContent = change ? '설정을 저장하지 못했습니다.' : '설정을 불러오지 못했습니다.';
+      engineSettingsStatus.textContent = change ? '설정을 저장하지 못했습니다. 웹 화면의 설정에서 바꿔 보세요.' : '설정을 불러오지 못했습니다.';
     }
   }
 
@@ -134,6 +136,7 @@
   }
 
   function showHealth(res) {
+    engineLoginForm.classList.toggle('hidden', res?.code !== 'LOGIN_REQUIRED');
     if (res && res.ok) {
       if (!res.ytdlp && healthBadge.classList.contains('ok')) {
         return;
@@ -147,6 +150,11 @@
     if (res?.code === 'LOCAL_OFFLINE') {
       healthBadge.className = 'health-badge';
       healthBadge.textContent = '요청 대기';
+      return;
+    }
+    if (res?.code === 'LOGIN_REQUIRED') {
+      healthBadge.className = 'health-badge';
+      healthBadge.textContent = '로그인 필요';
       return;
     }
     healthBadge.className = 'health-badge err';
@@ -1191,8 +1199,24 @@
     const ok = await refreshHealth();
     if (ok) {
       showAlert('엔진 연결에 성공했습니다.', true);
+    } else if (!engineLoginForm.classList.contains('hidden')) {
+      enginePasswordInput.focus();
     } else {
       showAlert(`엔진(${currentSettings.serverUrl})에 연결할 수 없습니다.`, false);
+    }
+  });
+
+  engineLoginForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const serverUrl = currentSettings.serverUrl;
+    const password = enginePasswordInput.value;
+    enginePasswordInput.value = '';
+    const res = await browser.runtime.sendMessage({ type: 'loginEngine', serverUrl, password });
+    if (serverUrl !== currentSettings.serverUrl) return;
+    showAlert(res?.ok ? '' : buildErrorMessage(res), false);
+    if (res?.ok) {
+      await refreshHealth();
+      await refreshDownloads();
     }
   });
 

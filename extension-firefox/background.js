@@ -16,6 +16,45 @@
   // Kept in memory only, so that a failed download can be sent again with its headers.
   const sentPayloads = new Map();
   let lastCompleted = null;
+  // One login token for each engine address. The password itself is not kept.
+  let engineLogins = {};
+  const loginsLoaded = browser.storage.local.get('engineLogins')
+    .then((stored) => { engineLogins = stored?.engineLogins || {}; })
+    .catch(() => {});
+
+  async function engineFetch(base, path, options) {
+    await loginsLoaded;
+    const headers = Object.assign({}, options.headers);
+    if (engineLogins[base]) {
+      headers.Authorization = `Bearer ${engineLogins[base]}`;
+    }
+    return fetch(`${base}/${path}`, Object.assign({}, options, { headers }));
+  }
+
+  function loginRequired() {
+    return { ok: false, code: 'LOGIN_REQUIRED', error: '엔진의 비밀번호로 로그인하세요.' };
+  }
+
+  async function loginEngine(serverUrl, password) {
+    const base = MediaMatcher.normalizeServerUrl(serverUrl || currentSettings.serverUrl);
+    try {
+      const response = await fetch(`${base}/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, want_token: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        return { ok: false, error: data.msg || `HTTP ${response.status}` };
+      }
+      await loginsLoaded;
+      engineLogins = Object.assign({}, engineLogins, { [base]: data.token || '' });
+      await browser.storage.local.set({ engineLogins });
+      return { ok: true };
+    } catch {
+      return { ok: false, error: '엔진에 연결할 수 없습니다.' };
+    }
+  }
 
   async function loadSettings() {
     try {
@@ -283,7 +322,7 @@
     const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
     let hasResponse = false;
     try {
-      const response = await fetch(`${base}/version${wake ? '?wake=1' : ''}`, {
+      const response = await engineFetch(base, `version${wake ? '?wake=1' : ''}`, {
         method: 'GET',
         cache: 'no-store',
         signal: controller.signal,
@@ -297,6 +336,9 @@
         };
       }
       const data = await response.json();
+      if (data.login_required) {
+        return { ...loginRequired(), httpStatus: 401 };
+      }
       return {
         ok: true,
         version: data.version || '',
@@ -381,7 +423,7 @@
 
     let response;
     try {
-      response = await fetch(`${base}/add`, {
+      response = await engineFetch(base, 'add', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -402,6 +444,10 @@
       parsed = JSON.parse(rawText);
     } catch {
       parsed = null;
+    }
+
+    if (response.status === 401) {
+      return loginRequired();
     }
 
     if (response.status === 403) {
@@ -494,12 +540,15 @@
     const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
     let hasResponse = false;
     try {
-      const response = await fetch(`${base}/history`, {
+      const response = await engineFetch(base, 'history', {
         method: 'GET',
         cache: 'no-store',
         signal: controller.signal,
       });
       hasResponse = true;
+      if (response.status === 401) {
+        return loginRequired();
+      }
       if (!response.ok) {
         return {
           ok: false,
@@ -538,7 +587,7 @@
     let response;
     let rawText;
     try {
-      response = await fetch(`${base}/${endpoint}`, {
+      response = await engineFetch(base, endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -559,6 +608,10 @@
       parsed = JSON.parse(rawText);
     } catch {
       parsed = null;
+    }
+
+    if (response.status === 401) {
+      return loginRequired();
     }
 
     if (response.status === 403) {
@@ -622,6 +675,8 @@
       }
       case 'checkEngineHealth':
         return checkEngineHealth(message.serverUrl);
+      case 'loginEngine':
+        return loginEngine(message.serverUrl, message.password);
       case 'prepareEngine':
         return prepareEngine(message.serverUrl);
       case 'getEngineHistory':

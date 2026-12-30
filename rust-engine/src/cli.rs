@@ -2,10 +2,12 @@
 //!
 //! Only the result goes to stdout, so that it can be used as it is. Everything else goes to stderr.
 
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
+
+use crate::auth::Password;
 
 const USAGE: &str = "사용법:
   get [옵션] <주소>   영상을 받고, 끝나면 저장된 파일의 경로를 출력합니다.
@@ -37,8 +39,8 @@ struct Get {
 /// The exit code, or nothing if the arguments ask for the engine itself.
 pub async fn run(args: &[String]) -> Option<i32> {
     let result = match parse(args)? {
-        Ok(Command::Get(get)) => Engine::new().get(get).await,
-        Ok(Command::List) => Engine::new().list().await,
+        Ok(Command::Get(get)) => with_engine(async |engine| engine.get(get).await).await,
+        Ok(Command::List) => with_engine(async |engine| engine.list().await).await,
         Ok(Command::Help) => {
             println!("{USAGE}");
             Ok(())
@@ -108,9 +110,16 @@ fn parse_get(args: &[String]) -> Result<Command, String> {
     Ok(Command::Get(get))
 }
 
+async fn with_engine(run: impl AsyncFnOnce(Engine) -> Result<(), String>) -> Result<(), String> {
+    let mut engine = Engine::new();
+    engine.log_in(&Password::from_env()).await?;
+    run(engine).await
+}
+
 struct Engine {
     client: Client,
     base: String,
+    token: String,
     /// What the download folder is called outside the container.
     host_dir: Option<PathBuf>,
 }
@@ -135,8 +144,37 @@ impl Engine {
         Self {
             client,
             base,
+            token: String::new(),
             host_dir,
         }
+    }
+
+    async fn log_in(&mut self, password: &Password) -> Result<(), String> {
+        if !password.is_set() {
+            return Ok(());
+        }
+        let body = json!({ "password": password.reveal(), "want_token": true });
+        let request = self.client.post(format!("{}/login", self.base)).json(&body);
+        let reply = self.send(request).await?;
+        self.token = text(&reply, "token").to_string();
+        Ok(())
+    }
+
+    async fn send(&self, request: RequestBuilder) -> Result<Value, String> {
+        let response = request
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|_| format!("엔진({})이 응답하지 않습니다.", self.base))?;
+        let refused = response.status().is_client_error();
+        let reply: Value = response
+            .json()
+            .await
+            .map_err(|_| "엔진의 응답을 읽을 수 없습니다.".to_string())?;
+        if refused || text(&reply, "status") == "error" {
+            return Err(text(&reply, "msg").to_string());
+        }
+        Ok(reply)
     }
 
     async fn history(&self) -> Result<Value, String> {
@@ -144,38 +182,18 @@ impl Engine {
     }
 
     async fn read(&self, what: &str) -> Result<Value, String> {
-        let response = self
-            .client
-            .get(format!("{}/{what}", self.base))
-            .send()
+        self.send(self.client.get(format!("{}/{what}", self.base)))
             .await
-            .map_err(|_| format!("엔진({})이 응답하지 않습니다.", self.base))?;
-        response
-            .json()
-            .await
-            .map_err(|_| "엔진의 응답을 읽을 수 없습니다.".to_string())
     }
 
     async fn add(&self, get: &Get) -> Result<(), String> {
-        let reply: Value = self
-            .client
-            .post(format!("{}/add", self.base))
-            .json(&json!({
-                "url": get.url,
-                "quality": get.quality,
-                "download_type": kind(get),
-                "custom_name_prefix": get.name,
-            }))
-            .send()
-            .await
-            .map_err(|_| format!("엔진({})이 응답하지 않습니다.", self.base))?
-            .json()
-            .await
-            .map_err(|_| "엔진의 응답을 읽을 수 없습니다.".to_string())?;
-        match reply["status"].as_str() {
-            Some("ok") => Ok(()),
-            _ => Err(text(&reply, "msg").to_string()),
-        }
+        let request = self.client.post(format!("{}/add", self.base)).json(&json!({
+            "url": get.url,
+            "quality": get.quality,
+            "download_type": kind(get),
+            "custom_name_prefix": get.name,
+        }));
+        self.send(request).await.map(drop)
     }
 
     async fn get(&self, get: Get) -> Result<(), String> {
@@ -293,6 +311,7 @@ impl Engine {
         self.client
             .head(format!("{}/file", self.base))
             .query(&[("id", url)])
+            .bearer_auth(&self.token)
             .send()
             .await
             .is_ok_and(|response| response.status().is_success())
@@ -383,11 +402,19 @@ mod tests {
         let mut config = Config::from_env();
         config.host = "127.0.0.1".to_string();
         config.cors_allowed_origins = String::new();
+        config.password = Password::new("correct horse");
         config.download_dir = root.join("in");
         config.state_dir = root.join("state");
         std::fs::create_dir_all(&config.state_dir).unwrap();
         let base = serve(crate::server::build_router(AppState::new(config))).await;
-        let engine = Engine::at(base, Some(PathBuf::from("/home/me/영상")));
+        let mut engine = Engine::at(base, Some(PathBuf::from("/home/me/영상")));
+        assert_eq!(engine.list().await, Err("로그인이 필요합니다.".to_string()));
+        let wrong = engine.log_in(&Password::new("wrong")).await;
+        assert_eq!(wrong, Err("비밀번호가 다릅니다.".to_string()));
+        engine
+            .log_in(&Password::new("correct horse"))
+            .await
+            .unwrap();
 
         let line = format!("get {files}/a.mp4");
         let path = engine.fetch(&request(&line)).await;
@@ -421,7 +448,10 @@ mod tests {
         let other = engine.fetch(&request(&format!("{slow} --audio"))).await;
         assert!(other.is_err_and(|msg| msg.contains("다른 화질")));
 
-        let pause = engine.client.post(format!("{}/pause", engine.base));
+        let pause = engine
+            .client
+            .post(format!("{}/pause", engine.base))
+            .bearer_auth(&engine.token);
         let id = json!({ "id": format!("{files}/slow.mp4") });
         assert!(pause.json(&id).send().await.unwrap().status().is_success());
         let waited = request(&format!("get {files}/slow.mp4"));
@@ -430,7 +460,10 @@ mod tests {
         assert!(waiting.unwrap().is_err_and(|msg| msg.contains("일시정지")));
 
         let settings = json!({ "done_retention_mode": "auto_clear_on_finish" });
-        let post = engine.client.post(format!("{}/settings", engine.base));
+        let post = engine
+            .client
+            .post(format!("{}/settings", engine.base))
+            .bearer_auth(&engine.token);
         post.json(&settings).send().await.unwrap();
         let hidden = engine.fetch(&request(&format!("{line} --again"))).await;
         assert!(hidden.is_err_and(|msg| msg.contains("자동 제거")));

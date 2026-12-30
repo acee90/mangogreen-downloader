@@ -45,8 +45,13 @@ impl Login {
 
     fn for_page(page: &Url, headers: HeaderMap) -> Self {
         let host = page.host_str().unwrap_or("");
+        // The mobile version belongs to the same website.
+        let site = ["www.", "m."]
+            .iter()
+            .find_map(|prefix| host.strip_prefix(prefix))
+            .filter(|site| !is_public_suffix(site));
         Self {
-            site: host.strip_prefix("www.").unwrap_or(host).to_string(),
+            site: site.unwrap_or(host).to_string(),
             has_subdomains: page.domain().is_some(),
             secure: page.scheme() == "https",
             headers,
@@ -104,9 +109,14 @@ impl Session {
         }
     }
 
-    /// Adds the headers that the format's server requires.
+    /// Adds the headers that the format's server requires. Its own cookies replace the browser's:
+    /// both can have one with the same name, and only the format's fits the address.
     pub fn for_format(&self, format: &Format) -> Self {
         let mut session = self.clone();
+        let is_cookie = |(name, _): &(String, String)| name.eq_ignore_ascii_case("cookie");
+        if format.headers.iter().any(is_cookie) {
+            session.login = None;
+        }
         insert_all(&mut session.headers, &format.headers);
         session
     }
@@ -254,6 +264,11 @@ mod tests {
         let page = "https://www.video.example/watch";
         assert!(covers(page, "https://www.video.example/api"));
         assert!(covers(page, "https://api.video.example/v1"));
+        assert!(covers(
+            "https://m.video.example/1",
+            "https://www.video.example/1"
+        ));
+        assert!(!covers("https://m.co.kr/1", "https://www.co.kr/1"));
         assert!(!covers(page, "http://www.video.example/api"));
         assert!(!covers(page, "https://cdn.example/v.mp4"));
         assert!(!covers(page, "https://evilvideo.example/"));
@@ -269,6 +284,21 @@ mod tests {
         assert!(!covers("https://video.co.kr/a", "https://other.co.kr/1"));
         assert!(!covers("https://video.com/a", "https://other.com/1"));
         assert!(!covers("http://10.0.0.1/a", "http://10.0.0.2/1"));
+    }
+
+    #[test]
+    fn a_formats_own_cookies_replace_the_browsers() {
+        let page = Url::parse("https://video.example/1").unwrap();
+        let request = r#"{"url": "https://video.example/1",
+            "ytdl_options_overrides": {"http_headers": {"Cookie": "a=browser"}}}"#;
+        let request: AddRequest = serde_json::from_str(request).unwrap();
+        let session = Session::for_page(Web::unrestricted(), &request, &page);
+        let mut format = Format::default();
+        assert!(session.for_format(&format).login.is_some());
+        format.headers = vec![("Cookie".to_string(), "a=own".to_string())];
+        let session = session.for_format(&format);
+        assert!(session.login.is_none());
+        assert_eq!(session.headers[COOKIE], "a=own");
     }
 
     #[test]

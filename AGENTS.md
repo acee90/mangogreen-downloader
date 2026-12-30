@@ -117,8 +117,9 @@ mangogreen                     — setup, doctor, get, list, stop
 User input and what websites return (titles, URLs, cookies, playlists) are untrusted. Use the
 existing guards instead of hand-rolling:
 
-- Addresses that a website chose go through `Web::public_only` in `net.rs`, which refuses the
-  local network. Only an address from the user or the extension may be local.
+- Downloads that start from a web page go through `Web::public_only` in `net.rs`, which refuses the
+  local network. A stream address from the user or the extension uses `Web::unrestricted`, and so
+  do the playlist entries and redirects that it leads to: those are not checked.
 - File names go through `sanitize_filename_component` in `models.rs`, and files reach the save
   folder through `Workspace::publish`.
 - Every API route stays behind the origin, host and login checks in `server.rs`.

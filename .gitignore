@@ -25,5 +25,8 @@ node_modules/
 # What the removed Python and Angular code may have left behind
 /app/
 /ui/
+/queue*
+/completed*
+/pending*
 .venv/
 __pycache__/

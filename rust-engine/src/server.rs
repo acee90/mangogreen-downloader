@@ -158,11 +158,12 @@ async fn refuse_other_sites(
         .into_response()
 }
 
-async fn get_version() -> impl IntoResponse {
+async fn get_version(State(state): State<AppState>) -> impl IntoResponse {
     Json(json!({
         "version": "rust-0.1.0",
         "yt-dlp": "rust-hls",
         "can_open_folder": can_open_folder(),
+        "download_dir_fixed": state.config.download_dir_fixed,
     }))
 }
 
@@ -321,7 +322,10 @@ async fn post_settings(
 
     {
         let mut guard = state.settings.write().await;
-        if let Some(dir) = req.download_dir {
+        // The page sends all settings at once, also when this one cannot be changed.
+        if let Some(dir) = req.download_dir
+            && !state.config.download_dir_fixed
+        {
             let trimmed = dir.trim().to_string();
             if trimmed.is_empty() {
                 return (

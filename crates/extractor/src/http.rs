@@ -28,15 +28,24 @@ impl Request {
         }
     }
 
-    pub fn post_json(url: Url, body: &serde_json::Value) -> Self {
+    fn post(url: Url, content_type: &str, body: String) -> Self {
         Self {
             method: Method::Post,
-            url,
-            headers: Vec::new(),
-            body: body.to_string().into_bytes(),
-            with_login: true,
+            body: body.into_bytes(),
+            ..Self::get(url)
         }
-        .header("Content-Type", "application/json")
+        .header("Content-Type", content_type)
+    }
+
+    pub fn post_json(url: Url, body: &serde_json::Value) -> Self {
+        Self::post(url, "application/json", body.to_string())
+    }
+
+    /// Sends the fields as a web form does.
+    pub fn post_form(url: Url, fields: &[(&str, &str)]) -> Self {
+        let mut body = url::form_urlencoded::Serializer::new(String::new());
+        let body = body.extend_pairs(fields).finish();
+        Self::post(url, "application/x-www-form-urlencoded", body)
     }
 
     /// Adds parameters to the address.
@@ -92,6 +101,14 @@ pub trait HttpClient: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forms_are_encoded() {
+        let url = Url::parse("https://a.example/").unwrap();
+        let request = Request::post_form(url, &[("a", "1&2"), ("b", "가 나")]);
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(request.body, b"a=1%262&b=%EA%B0%80+%EB%82%98");
+    }
 
     #[test]
     fn referers_keep_secrets() {

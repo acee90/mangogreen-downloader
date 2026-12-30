@@ -55,3 +55,24 @@ source = "yt_dlp/extractor/vimeo.py"
 version = "2026.12.12"
 check = "https://vimeo.com/22439234"
 left_out = ["videos that no other page may embed", "login, passwords and original files", "albums, channels, events and on demand", "browser impersonation", "subtitles"]
+
+[[site]]
+name = "twitch"
+source = "yt_dlp/extractor/twitch.py"
+version = "2026.12.12"
+check = "https://clips.twitch.tv/FaintLightGullWholeWheat"
+left_out = ["live broadcasts", "login", "channels and collections", "upright versions of clips", "chapters, storyboards and subtitles"]
+
+[[site]]
+name = "soop"
+source = "yt_dlp/extractor/afreecatv.py"
+version = "2026.12.12"
+check = "https://vod.sooplive.com/player/20515605"
+left_out = ["live broadcasts", "login, adult and subscriber videos", "videos in several files", "catch stories and channels"]
+
+[[site]]
+name = "soundcloud"
+source = "yt_dlp/extractor/soundcloud.py"
+version = "2026.12.12"
+check = "https://soundcloud.com/giovannisarani/mezzo-valzer"
+left_out = ["login and premium quality", "original files", "playlists, users and search", "comments"]

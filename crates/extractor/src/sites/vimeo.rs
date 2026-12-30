@@ -142,6 +142,7 @@ impl Extractor for Vimeo {
                 .duration
                 .and_then(|d| Duration::try_from_secs_f64(d).ok()),
             formats: formats(ctx, files).await?,
+            ..MediaInfo::default()
         })
     }
 }

@@ -296,6 +296,7 @@ async fn info(ctx: &Context<'_>, id: &str, player: Player) -> Result<MediaInfo> 
             .map(|t| t.url),
         duration: duration.map(Duration::from_secs),
         formats,
+        ..MediaInfo::default()
     })
 }
 

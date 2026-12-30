@@ -106,6 +106,7 @@ impl Extractor for Chzzk {
             thumbnail: video.thumbnail_image_url,
             duration: video.duration.map(Duration::from_secs),
             formats,
+            ..MediaInfo::default()
         })
     }
 }

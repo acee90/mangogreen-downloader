@@ -28,7 +28,6 @@ pub async fn download(
     req: &AddRequest,
     workspace: &Workspace,
 ) -> Result<Output> {
-    let audio_only = req.download_type == "audio";
     let mut extracted_again = false;
     loop {
         progress
@@ -45,6 +44,7 @@ pub async fn download(
         let info = site.extract(&Context::new(session), page).await?;
         let stem = title(&info, &req.custom_name_prefix);
         progress.describe(&info, &stem).await;
+        let audio_only = req.download_type == "audio" || info.sound_only;
         let choice = select(&info.formats, &req.quality, audio_only)
             .ok_or(DownloadError::NoPlayableStream)?;
 

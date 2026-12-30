@@ -13,6 +13,12 @@ use crate::{
 
 pub struct AnyPage;
 
+impl Lead {
+    fn is_sound(&self) -> bool {
+        matches!(self, Self::Media(sources) if sources.iter().all(|s| s.kind == Kind::Audio))
+    }
+}
+
 /// How many places to try, and how many versions of one video.
 const MAX_LEADS: usize = 10;
 
@@ -89,7 +95,10 @@ impl Extractor for AnyPage {
         // The first failure explains more than "no video here".
         let mut error = None;
         let mut sound = None;
+        let mut sound_error = None;
+        let mut has_video = false;
         for lead in leads(&html, &page.url, &video) {
+            let is_sound = lead.is_sound();
             let found = match lead {
                 Lead::Embed(url) => ctx.follow(&url, &page.url).await,
                 Lead::Media(sources) => {
@@ -103,11 +112,23 @@ impl Extractor for AnyPage {
                 }
                 Ok(info) if info.formats.is_empty() => {}
                 // It may only be a notification sound.
-                Ok(info) => sound = sound.or(Some(info)),
+                Ok(info) => {
+                    has_video |= !is_sound && !info.sound_only;
+                    sound = sound.or(Some(info));
+                }
+                Err(e) if is_sound => sound_error = sound_error.or(Some(e)),
                 Err(e) => error = error.or(Some(e)),
             }
         }
-        sound.ok_or(error.unwrap_or(ExtractError::NoMedia))
+        match (error, sound) {
+            // Sound from elsewhere on the page is no substitute for its video.
+            (Some(error), _) => Err(error),
+            (None, Some(mut info)) => {
+                info.sound_only = !has_video;
+                Ok(info)
+            }
+            (None, None) => Err(sound_error.unwrap_or(ExtractError::NoMedia)),
+        }
     }
 }
 
@@ -301,6 +322,7 @@ fn info(html: &str, base: &Url, video: &VideoObject, formats: Vec<Format>) -> Me
         thumbnail: thumbnail.and_then(|t| Some(join(base, &t)?.to_string())),
         duration: video.duration,
         formats,
+        ..MediaInfo::default()
     }
 }
 
@@ -349,6 +371,7 @@ mod tests {
         assert_eq!(info.formats[1].headers, [("Referer".into(), PAGE.into())]);
         let sound = extract("<audio src='/a'></audio>", &[]).await.unwrap();
         assert_eq!(sound.formats[0].video, Codec::None);
+        assert!(sound.sound_only && !info.sound_only);
     }
 
     #[tokio::test]

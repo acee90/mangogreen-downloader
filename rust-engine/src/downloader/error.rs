@@ -101,6 +101,12 @@ impl fmt::Display for DownloadError {
                 ExtractError::LoginRequired => {
                     f.write_str("로그인이 필요하거나 볼 권한이 없는 영상입니다.")
                 }
+                ExtractError::AgeRestricted => {
+                    f.write_str("연령 확인이 필요한 영상이라 받을 수 없습니다.")
+                }
+                ExtractError::Blocked => f.write_str(
+                    "사이트가 자동 접속으로 보고 막았습니다. 잠시 후 다시 시도하세요. VPN이나 서버에서는 계속 막힐 수 있습니다.",
+                ),
                 ExtractError::GeoRestricted => f.write_str("이 지역에서는 볼 수 없는 영상입니다."),
                 ExtractError::NotFound => {
                     f.write_str("영상을 찾을 수 없습니다. 삭제되었거나 주소가 잘못되었습니다.")

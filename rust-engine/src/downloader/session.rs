@@ -187,9 +187,13 @@ impl HttpClient for Session {
         };
         let mut headers = HeaderMap::new();
         insert_all(&mut headers, &request.headers);
+        let mut session = self.clone();
+        if !request.with_login {
+            session.login = None;
+        }
         let answer = fetch::with_retry(|| async {
             let (headers, body) = (headers.clone(), request.body.clone());
-            let resp = Session::send(self, method.clone(), &request.url, headers, body).await?;
+            let resp = Session::send(&session, method.clone(), &request.url, headers, body).await?;
             let status = DownloadError::Http(resp.status());
             if status.is_retryable() {
                 return Err(status);

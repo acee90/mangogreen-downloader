@@ -13,6 +13,8 @@ pub struct Request {
     pub url: Url,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Whether the user's cookies for the website may be sent along.
+    pub with_login: bool,
 }
 
 impl Request {
@@ -22,6 +24,7 @@ impl Request {
             url,
             headers: Vec::new(),
             body: Vec::new(),
+            with_login: true,
         }
     }
 
@@ -31,6 +34,7 @@ impl Request {
             url,
             headers: Vec::new(),
             body: body.to_string().into_bytes(),
+            with_login: true,
         }
         .header("Content-Type", "application/json")
     }
@@ -38,6 +42,12 @@ impl Request {
     /// Adds parameters to the address.
     pub fn query(mut self, pairs: &[(&str, &str)]) -> Self {
         self.url.query_pairs_mut().extend_pairs(pairs);
+        self
+    }
+
+    /// Keeps the user's cookies out, for requests that must not belong to an account.
+    pub fn anonymous(mut self) -> Self {
+        self.with_login = false;
         self
     }
 

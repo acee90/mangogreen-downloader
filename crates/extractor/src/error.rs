@@ -6,6 +6,10 @@ pub enum ExtractError {
     /// The site is known, but not this kind of page or stream.
     Unsupported(String),
     LoginRequired,
+    /// Needs an account with a confirmed age.
+    AgeRestricted,
+    /// The site takes the request for that of a bot.
+    Blocked,
     GeoRestricted,
     /// A broadcast that has not ended.
     Live,
@@ -44,6 +48,8 @@ impl fmt::Display for ExtractError {
         match self {
             Self::Unsupported(what) => write!(f, "not supported: {what}"),
             Self::LoginRequired => f.write_str("login required"),
+            Self::AgeRestricted => f.write_str("age confirmation required"),
+            Self::Blocked => f.write_str("blocked as a bot"),
             Self::GeoRestricted => f.write_str("not available in this region"),
             Self::Live => f.write_str("live broadcast"),
             Self::Drm => f.write_str("protected by DRM"),

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/docker.yml'
       - 'Cargo.lock'
+      - 'compose.yaml'
       - 'rust-engine/Dockerfile*'
       - 'rust-engine/docker-*'
       - 'rust-engine/build-ffmpeg.sh'
@@ -24,6 +25,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Build
-        run: docker build -f rust-engine/Dockerfile -t metube-engine .
+        run: docker compose build
       - name: Run
         run: rust-engine/docker-check.sh metube-engine

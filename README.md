@@ -87,12 +87,20 @@ cargo build --release
 
 ### 5. Docker로 실행 (앱 대신)
 ```bash
-docker build -f rust-engine/Dockerfile -t metube-engine .
-docker run -d --name metube-engine --restart unless-stopped \
-  -p 127.0.0.1:8081:8081 -v ~/Downloads/metube:/downloads \
-  -e PUID=$(id -u) -e PGID=$(id -g) metube-engine
+docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸립니다
 ```
-`http://127.0.0.1:8081`에서 사용합니다. 휴대폰 등 다른 기기에서도 쓰려면 `-p 8081:8081`로 바꾸세요. **비밀번호가 없으므로 집 안 네트워크에서만 여세요.** 받은 파일은 화면의 "내려받기"로 그 기기에 저장할 수 있습니다.
+`http://127.0.0.1:8081`과 Firefox 확장에서 바로 사용할 수 있고, 파일은 `~/Downloads/metube`에 저장됩니다. 업데이트는 `git pull && docker compose up -d --build`입니다.
+
+값은 저장소 루트의 `.env` 파일로 바꿉니다.
+
+| 변수 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `METUBE_DIR` | `~/Downloads/metube` | 파일을 저장할 폴더 |
+| `METUBE_PORT` | `8081` | 접속할 포트 |
+| `METUBE_BIND` | `127.0.0.1` | 휴대폰 등 다른 기기에서도 쓰려면 `0.0.0.0`. **비밀번호가 없으므로 집 안 네트워크에서만 여세요** |
+| `PUID` / `PGID` | `1000` | 파일 소유자 번호 (`id -u`, `id -g`) |
+
+데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요.
 
 ---
 
@@ -103,7 +111,7 @@ docker run -d --name metube-engine --restart unless-stopped \
 | `HOST` | `127.0.0.1` | 엔진 바인딩 호스트 |
 | `PORT` | `8081` | 엔진 리스닝 포트 |
 | `DOWNLOAD_DIR` | `~/Downloads/metube` | 다운로드 파일 저장 경로 |
-| `PUID` / `PGID` | `1000` | Docker에서만: 파일을 저장할 사용자와 그룹 번호 |
+| `DOWNLOAD_DIR_FIXED` | (없음) | `true`면 화면에서 저장 폴더를 바꿀 수 없음. Docker 이미지의 기본값 |
 | `STATE_DIR` | `$DOWNLOAD_DIR/.metube` | 기록(`rust_history.json`)·설정(`rust_settings.json`)·임시 세그먼트 경로 |
 | `MAX_CONCURRENT_DOWNLOADS` | `3` | 동시 다운로드 작업 수 (`1`~`10`) |
 | `HLS_CONCURRENCY` | `8` | HLS 세그먼트 병렬 다운로드 스레드 수 (`1`~`32`) |

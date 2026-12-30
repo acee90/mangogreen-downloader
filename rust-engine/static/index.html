@@ -395,7 +395,7 @@
       <div class="field">
         <label for="downloadDirInput">저장 폴더</label>
         <input id="downloadDirInput" type="text" placeholder="/home/user/Downloads/metube">
-        <div class="preset-row">
+        <div id="presetRow" class="preset-row">
           <button type="button" class="btn btn-sm preset-dir" data-dir="~/Downloads/metube">~/Downloads/metube</button>
           <button type="button" class="btn btn-sm preset-dir" data-dir="~/Downloads">~/Downloads</button>
           <button type="button" class="btn btn-sm preset-dir" data-dir="~/Videos">~/Videos</button>
@@ -587,8 +587,8 @@
           body: JSON.stringify({ ids, where, delete_files: Boolean(deleteFiles) }),
         });
         if (!res.ok) {
-          const text = await res.text();
-          showAlert(`작업 실패: ${text}`, true);
+          const data = await res.json().catch(() => ({}));
+          showAlert(data.msg || `작업 실패: HTTP ${res.status}`, true);
         }
         await refreshHistory();
       }
@@ -801,7 +801,14 @@
 
       // Replacing a button while it is being pressed would lose the click.
       let pressing = false;
-      document.addEventListener('pointerdown', () => { pressing = true; });
+      let pressTimer;
+      document.addEventListener('pointerdown', (event) => {
+        pressing = event.button === 0
+          && Boolean(event.target.closest('#downloadsView button, #downloadsView a'));
+        // The release is not always reported, such as when a menu opens.
+        clearTimeout(pressTimer);
+        pressTimer = setTimeout(() => { pressing = false; }, 2000);
+      });
       for (const type of ['pointerup', 'pointercancel']) {
         // The click comes right after the pointer is released.
         document.addEventListener(type, () => setTimeout(() => { pressing = false; }, 0));
@@ -961,6 +968,8 @@
           const version = await (await fetch('/version')).json();
           const canOpen = onThisComputer && version.can_open_folder === true;
           openFolderBtn.classList.toggle('hidden', !canOpen);
+          // These are folders of a home, which a container does not have.
+          document.getElementById('presetRow').classList.toggle('hidden', version.can_open_folder === false);
           offerFiles = !canOpen;
         } catch {
           // Keep what the address told.

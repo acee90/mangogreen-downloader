@@ -77,7 +77,12 @@ impl Access {
         let host = text(header::HOST).unwrap_or("");
         let listed = |authority: &str| self.origins.iter().any(|o| authority_of(o) == authority);
         // A website can point its own name to 127.0.0.1 and would then look like this engine.
-        if self.loopback && !host.is_empty() && !is_loopback(host_name(host)) && !listed(host) {
+        let expected = if self.loopback {
+            is_loopback(host_name(host))
+        } else {
+            is_local_name(host_name(host))
+        };
+        if !host.is_empty() && !expected && !listed(host) {
             return false;
         }
         match text(header::ORIGIN) {
@@ -123,6 +128,17 @@ fn is_loopback(host: &str) -> bool {
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// An IP address or a name that only exists on a local network, so not one a website can own.
+fn is_local_name(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let name = bare.trim_end_matches('.').to_ascii_lowercase();
+    bare.parse::<IpAddr>().is_ok()
+        || !name.contains('.')
+        || [".localhost", ".local", ".lan", ".internal", ".home.arpa"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
 /// CORS alone only hides the answer: the request itself would still be carried out.
 async fn refuse_other_sites(
     State(access): State<Access>,
@@ -136,7 +152,7 @@ async fn refuse_other_sites(
         StatusCode::FORBIDDEN,
         Json(json!({
             "status": "error",
-            "msg": "허용되지 않은 웹사이트의 요청입니다. 필요하면 CORS_ALLOWED_ORIGINS에 추가하세요."
+            "msg": "허용되지 않은 주소나 웹사이트의 요청입니다. 필요하면 CORS_ALLOWED_ORIGINS에 추가하세요."
         })),
     )
         .into_response()
@@ -244,6 +260,7 @@ async fn post_delete(
     Json(req): Json<DeleteRequest>,
 ) -> impl IntoResponse {
     let mut removed_done = false;
+    let mut failed = None;
     let download_dir = state.settings.read().await.download_path();
 
     {
@@ -258,12 +275,16 @@ async fn post_delete(
         } else if req.location == "done" {
             for id in &req.ids {
                 if let Some(entry) = guard.done.remove(id) {
-                    removed_done = true;
                     if req.delete_files
                         && let Some(path) = entry.file_path(&download_dir)
+                        && let Err(e) = tokio::fs::remove_file(path).await
+                        && e.kind() != std::io::ErrorKind::NotFound
                     {
-                        let _ = tokio::fs::remove_file(path).await;
+                        failed = Some(format!("파일 삭제 실패: {e}"));
+                        guard.done.insert(id.clone(), entry);
+                        continue;
                     }
+                    removed_done = true;
                 }
             }
         } else {
@@ -276,6 +297,12 @@ async fn post_delete(
 
     if removed_done {
         state.persist_done().await;
+    }
+    if let Some(msg) = failed {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "status": "error", "msg": msg })),
+        );
     }
 
     (StatusCode::OK, Json(json!({ "status": "ok" })))
@@ -375,12 +402,31 @@ async fn get_file(
     Query(query): Query<FileQuery>,
     request: Request,
 ) -> Response {
+    // Another website could load the address as a video, and learn from whether that works
+    // what was downloaded.
+    let site = request.headers().get("sec-fetch-site");
+    let mut response = if site.is_some_and(|site| site == "cross-site" || site == "same-site") {
+        StatusCode::FORBIDDEN.into_response()
+    } else {
+        send_file(&state, &query.id, request).await
+    };
+    let headers = response.headers_mut();
+    headers.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    // The same address leads to another file once the video has been downloaded again.
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
+}
+
+async fn send_file(state: &AppState, id: &str, mut request: Request) -> Response {
     let current_dir = state.settings.read().await.download_path();
     let path = {
         let guard = state.store.read().await;
         guard
             .done
-            .get(&query.id)
+            .get(id)
             .and_then(|entry| entry.file_path(&current_dir))
     };
     let not_found = || {
@@ -393,6 +439,14 @@ async fn get_file(
     let Some(path) = path else {
         return not_found();
     };
+    // `ServeFile` ignores `If-Range`. Without it, the rest of another file would be sent.
+    if let Some(expected) = request.headers_mut().remove(header::IF_RANGE) {
+        let head = Request::head("/").body(Body::empty()).unwrap_or_default();
+        let Ok(current) = ServeFile::new(&path).oneshot(head).await;
+        if current.headers().get(header::LAST_MODIFIED) != Some(&expected) {
+            request.headers_mut().remove(header::RANGE);
+        }
+    }
     // Answers range requests, so that browsers can continue a download that was cut off.
     let Ok(response) = ServeFile::new(&path).oneshot(request).await;
     if response.status() == StatusCode::NOT_FOUND {
@@ -490,6 +544,8 @@ mod tests {
         config.host = "127.0.0.1".to_string();
         // The setting was changed after the download.
         config.download_dir = root.join("new");
+        std::fs::create_dir_all(root.join("new")).unwrap();
+        std::fs::write(root.join("new/moved.mp4"), "moved").unwrap();
         config.state_dir = root.join("state");
         let state = AppState::new(config);
         for (id, status, filename) in [
@@ -497,21 +553,27 @@ mod tests {
             ("http://a/up", "finished", "../secret.mp4"),
             ("http://a/err", "error", "영상 #1.mp4"),
             ("http://a/gone", "finished", "gone.mp4"),
+            ("http://a/moved", "finished", "moved.mp4"),
         ] {
+            let dir = if id == "http://a/moved" {
+                root.join("renamed")
+            } else {
+                old_dir.clone()
+            };
             let entry = serde_json::from_value(json!({
                 "id": id, "title": "", "url": id, "quality": "best", "download_type": "video",
-                "format": "any", "status": status, "filename": filename, "dir": old_dir,
+                "format": "any", "status": status, "filename": filename, "dir": dir,
                 "timestamp": 0,
             }))
             .unwrap();
             state.store.write().await.done.insert(id.to_string(), entry);
         }
         let app = build_router(state);
-        let get = async |id: &str, range: Option<&str>| {
+        let get_with = async |id: &str, extra: &[(&str, &str)]| {
             let id: String = url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
             let mut request = Request::get(format!("/file?id={id}")).header("host", "127.0.0.1");
-            if let Some(range) = range {
-                request = request.header("range", range);
+            for (name, value) in extra {
+                request = request.header(*name, *value);
             }
             let request = request.body(Body::empty()).unwrap();
             let response = app.clone().oneshot(request).await.unwrap();
@@ -519,21 +581,39 @@ mod tests {
             let body = axum::body::to_bytes(body, 1000).await.unwrap();
             (parts.status, parts.headers, body)
         };
+        let get = async |id: &str| get_with(id, &[]).await;
 
-        let (status, headers, body) = get("http://a/?x=1&y=2", None).await;
+        let (status, headers, body) = get("http://a/?x=1&y=2").await;
         assert_eq!((status, &body[..]), (StatusCode::OK, &b"0123456789"[..]));
         assert_eq!(
             headers["content-disposition"],
             "attachment; filename*=UTF-8''%EC%98%81%EC%83%81%20%231.mp4"
         );
-        let (status, _, body) = get("http://a/?x=1&y=2", Some("bytes=4-")).await;
-        assert_eq!(
-            (status, &body[..]),
-            (StatusCode::PARTIAL_CONTENT, &b"456789"[..])
-        );
-        for id in ["http://a/up", "http://a/err", "http://a/gone", "unknown"] {
-            assert_eq!(get(id, None).await.0, StatusCode::NOT_FOUND, "{id}");
+        let modified = headers["last-modified"].to_str().unwrap();
+        let old = "Thu, 01 Jan 2015 00:00:00 GMT";
+        for (if_range, expected) in [
+            (None, &b"456789"[..]),
+            (Some(modified), b"456789"),
+            (Some(old), b"0123456789"),
+        ] {
+            let mut extra = vec![("range", "bytes=4-")];
+            extra.extend(if_range.map(|value| ("if-range", value)));
+            let (_, _, body) = get_with("http://a/?x=1&y=2", &extra).await;
+            assert_eq!(&body[..], expected, "{if_range:?}");
         }
+        for (site, expected) in [
+            ("same-origin", StatusCode::OK),
+            ("none", StatusCode::OK),
+            ("cross-site", StatusCode::FORBIDDEN),
+        ] {
+            let (status, ..) = get_with("http://a/?x=1&y=2", &[("sec-fetch-site", site)]).await;
+            assert_eq!(status, expected, "{site}");
+        }
+        for id in ["http://a/up", "http://a/err", "http://a/gone", "unknown"] {
+            assert_eq!(get(id).await.0, StatusCode::NOT_FOUND, "{id}");
+        }
+
+        assert_eq!(&get("http://a/moved").await.2[..], b"moved");
 
         let delete = json!({
             "ids": ["http://a/?x=1&y=2", "http://a/up"], "where": "done", "delete_files": true,
@@ -567,6 +647,26 @@ mod tests {
             "nas:8081",
             Some("https://c.example")
         ));
+        // A website that points its own name to this network.
+        let site = Some("http://evil.example:8081");
+        assert!(!allows("", "0.0.0.0", "evil.example:8081", site));
+        assert!(!allows("", "0.0.0.0", "evil.example:8081", None));
+        assert!(allows(
+            "http://my.example:8081",
+            "0.0.0.0",
+            "my.example:8081",
+            Some("http://my.example:8081")
+        ));
+        for host in [
+            "192.168.0.5:8081",
+            "127.0.0.1:8081",
+            "[fd00::1]:8081",
+            "NAS.local:8081",
+            "nas",
+        ] {
+            let origin = format!("http://{host}");
+            assert!(allows("", "0.0.0.0", host, Some(&origin)), "{host}");
+        }
         assert!(allows("*", "127.0.0.1", own, Some("https://c.example")));
     }
 }

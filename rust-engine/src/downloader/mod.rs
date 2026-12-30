@@ -176,6 +176,12 @@ async fn download(
     }
 
     let ext = match response {
+        Some(resp) if audio_only && is_video(&parsed, &direct::content_type(&resp)) => {
+            let file = workspace.dir().await?.join("video");
+            direct::download(progress, &session, url, resp, &file).await?;
+            mux::audio(&file, workspace.part()).await?;
+            "m4a".to_string()
+        }
         Some(resp) => {
             direct::download(progress, &session, url, resp, workspace.part()).await?;
             ext
@@ -211,6 +217,16 @@ async fn publish(
         .map_err(|e| DownloadError::Io("파일 확인", e))?;
     let file = workspace.publish(dir, stem, ext).await?;
     Ok((file, meta.len()))
+}
+
+/// Whether the file holds a video, going by its address first: servers often label sound files
+/// as `video/mp4`.
+fn is_video(url: &Url, content_type: &str) -> bool {
+    match url_extension(url).as_deref() {
+        Some("mp4" | "webm" | "mkv" | "mov" | "m4v" | "flv" | "ogv" | "ts") => true,
+        Some(ext) if is_media_extension(ext) => false,
+        _ => content_type.starts_with("video/"),
+    }
 }
 
 /// Whether the address is a stream or a file itself, so that no website has to be asked.

@@ -619,3 +619,13 @@ async fn separate_video_and_sound_become_two_files() {
     let files: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
     assert_eq!(files, [b"video", b"sound"]);
 }
+
+#[test]
+fn only_videos_have_their_sound_taken_out() {
+    let video = |url: &str, content_type| is_video(&Url::parse(url).unwrap(), content_type);
+    assert!(video("https://a.example/clip.mp4?x=1", ""));
+    assert!(video("https://a.example/get", "video/mp4"));
+    assert!(!video("https://a.example/song.m4a", "video/mp4"));
+    assert!(!video("https://a.example/get", "audio/mpeg"));
+    assert!(!video("https://a.example/get", "application/octet-stream"));
+}

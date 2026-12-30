@@ -1,6 +1,7 @@
 mod downloader;
 mod hls;
 mod models;
+mod native_host;
 mod server;
 
 use models::{AppState, Config};
@@ -8,6 +9,14 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
+    if native_host::is_native_host_call(std::env::args().nth(1).as_deref()) {
+        // stdout carries the protocol here, so logging stays off.
+        if native_host::run().await.is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 

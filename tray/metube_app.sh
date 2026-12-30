@@ -5,7 +5,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BIN_PATH="${REPO_ROOT}/rust-engine/target/release/metube-rust-engine"
 TAURI_BIN="${REPO_ROOT}/desktop-tauri/target/release/metube-desktop"
-TRAY_SCRIPT="${SCRIPT_DIR}/metube_tray.py"
 
 export HOST="${HOST:-127.0.0.1}"
 export PORT="${PORT:-8081}"
@@ -28,7 +27,6 @@ if ! curl -fsS --max-time 1 "${METUBE_URL}/version" >/dev/null 2>&1; then
 fi
 
 if [[ -x "$TAURI_BIN" ]]; then
-  pkill -f "^/usr/bin/python3 .*metube_tray" >/dev/null 2>&1 || true
   if ! pgrep -x "metube-desktop" >/dev/null 2>&1; then
     if [[ "$OPEN_GUI" == "1" ]]; then
       setsid "$TAURI_BIN" </dev/null >/tmp/metube-desktop.log 2>&1 &
@@ -37,12 +35,6 @@ if [[ -x "$TAURI_BIN" ]]; then
     fi
   fi
   exit 0
-fi
-
-if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && [[ -f "$TRAY_SCRIPT" ]]; then
-  if ! pgrep -f "^/usr/bin/python3 .*metube_tray" >/dev/null 2>&1; then
-    setsid /usr/bin/python3 "$TRAY_SCRIPT" </dev/null >/tmp/metube-tray.log 2>&1 &
-  fi
 fi
 
 for _ in $(seq 1 30); do

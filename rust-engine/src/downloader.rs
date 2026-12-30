@@ -19,6 +19,7 @@ use crate::hls::{
 use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos, unique_output_path};
 
 const MAX_RETRIES: usize = 3;
+const DASH_UNSUPPORTED: &str = "DASH(.mpd) 스트림은 아직 지원하지 않습니다.";
 
 pub async fn run_download_job(
     state: AppState,
@@ -178,6 +179,10 @@ async fn execute_download(
     let parsed_url = Url::parse(url).map_err(|e| format!("잘못된 URL: {e}"))?;
     let is_hls_ext = parsed_url.path().to_ascii_lowercase().ends_with(".m3u8");
 
+    if parsed_url.path().to_ascii_lowercase().ends_with(".mpd") {
+        return Err(DASH_UNSUPPORTED.to_string());
+    }
+
     if is_hls_ext {
         return download_hls(state, url, req, &headers, cancel_rx).await;
     }
@@ -202,12 +207,27 @@ async fn execute_download(
         .unwrap_or("")
         .to_ascii_lowercase();
 
+    if let Some(reason) = unsupported_content(&content_type) {
+        return Err(reason.to_string());
+    }
+
     if content_type.contains("mpegurl") {
         drop(head_resp);
         return download_hls(state, url, req, &headers, cancel_rx).await;
     }
 
     download_direct_stream(state, url, req, head_resp).await
+}
+
+/// Responses that would otherwise be saved as a broken "video" file.
+fn unsupported_content(content_type: &str) -> Option<&'static str> {
+    if content_type.contains("text/html") || content_type.contains("application/xhtml") {
+        Some("영상 파일이 아니라 웹페이지 주소입니다. 브라우저 확장이 감지한 스트림 주소를 사용하세요.")
+    } else if content_type.contains("dash+xml") {
+        Some(DASH_UNSUPPORTED)
+    } else {
+        None
+    }
 }
 
 async fn download_direct_stream(
@@ -554,26 +574,9 @@ async fn download_hls_segments_and_mux(
             .map_err(|e| format!("병합 flush 실패: {e}"))?;
     }
 
-    let mut cmd = Command::new("ffmpeg");
-    cmd.arg("-y").arg("-i").arg(&raw_concat);
-    if req.download_type == "audio" {
-        cmd.args(["-vn", "-c:a", "aac"]);
-    } else {
-        cmd.args(["-c", "copy", "-movflags", "+faststart"]);
-    }
-    cmd.arg(&final_path);
-
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| format!("ffmpeg 실행 실패: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "ffmpeg 병합 실패: {}",
-            stderr.lines().last().unwrap_or("unknown error")
-        ));
+    if let Err(e) = mux(&raw_concat, &final_path, req.download_type == "audio").await {
+        let _ = tokio::fs::remove_file(&final_path).await;
+        return Err(e);
     }
 
     let final_size = tokio::fs::metadata(&final_path)
@@ -582,4 +585,87 @@ async fn download_hls_segments_and_mux(
         .unwrap_or_else(|_| downloaded_bytes.load(Ordering::Relaxed));
 
     Ok((final_name, final_size))
+}
+
+/// The small ffmpeg shipped beside the engine, if it is there.
+fn bundled_ffmpeg() -> Option<PathBuf> {
+    let path = std::env::current_exe().ok()?.with_file_name("metube-ffmpeg");
+    path.is_file().then_some(path)
+}
+
+/// Remuxes the joined segments. The bundled ffmpeg only knows common formats and has no
+/// encoder, so a system ffmpeg, where installed, is the fallback for everything else.
+async fn mux(input: &Path, output: &Path, audio_only: bool) -> Result<(), String> {
+    const VIDEO: &[&str] = &["-c", "copy", "-movflags", "+faststart"];
+    const AUDIO_COPY: &[&str] = &["-vn", "-c:a", "copy"];
+    const AUDIO_ENCODE: &[&str] = &["-vn", "-c:a", "aac"];
+
+    let copy = if audio_only { AUDIO_COPY } else { VIDEO };
+    let system = PathBuf::from("ffmpeg");
+    let mut attempts: Vec<(PathBuf, &[&str])> = Vec::new();
+    attempts.extend(bundled_ffmpeg().map(|p| (p, copy)));
+    attempts.push((system.clone(), copy));
+    if audio_only {
+        attempts.push((system, AUDIO_ENCODE));
+    }
+
+    let mut last_err = None;
+    for (program, args) in attempts {
+        match run_ffmpeg(&program, input, args, output).await {
+            Ok(()) => return Ok(()),
+            Err(FfmpegError::Failed(e)) => last_err = Some(e),
+            // A missing fallback says nothing about why the earlier attempt failed.
+            Err(FfmpegError::NotFound) => {}
+        }
+    }
+    Err(match last_err {
+        Some(e) => format!("ffmpeg 병합 실패: {e}"),
+        None => "ffmpeg을 찾을 수 없습니다. rust-engine/build-ffmpeg.sh를 실행하세요.".to_string(),
+    })
+}
+
+enum FfmpegError {
+    NotFound,
+    Failed(String),
+}
+
+async fn run_ffmpeg(
+    program: &Path,
+    input: &Path,
+    args: &[&str],
+    output: &Path,
+) -> Result<(), FfmpegError> {
+    let result = Command::new(program)
+        .args(["-nostdin", "-y", "-i"])
+        .arg(input)
+        .args(args)
+        .arg(output)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => FfmpegError::NotFound,
+            _ => FfmpegError::Failed(e.to_string()),
+        })?;
+    if result.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    Err(FfmpegError::Failed(
+        stderr.lines().last().unwrap_or("unknown error").to_string(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_pages_and_dash_are_rejected() {
+        assert!(unsupported_content("text/html; charset=utf-8").is_some());
+        assert!(unsupported_content("application/dash+xml").is_some());
+        assert!(unsupported_content("video/mp4").is_none());
+        assert!(unsupported_content("application/octet-stream").is_none());
+        assert!(unsupported_content("").is_none());
+    }
 }

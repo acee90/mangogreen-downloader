@@ -2,21 +2,25 @@
 
 use metube_extractor::{Format, HttpClient, Method, Request, Response};
 use reqwest::header::{
-    ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, HeaderMap, HeaderName, HeaderValue,
-    RANGE, SET_COOKIE, USER_AGENT,
+    ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName,
+    HeaderValue, LOCATION, RANGE, SET_COOKIE, USER_AGENT,
 };
+use std::sync::Arc;
 use url::Url;
 
 use super::error::{DownloadError, Result};
 use super::fetch;
+use crate::firefox::Jar;
 use crate::models::AddRequest;
-use crate::net::Web;
+use crate::net::{Web, is_public_suffix};
 
 #[derive(Clone)]
 pub struct Session {
     web: Web,
     headers: HeaderMap,
     login: Option<Login>,
+    /// The browser's cookies, which know themselves where they may go.
+    jar: Option<Arc<Jar>>,
 }
 
 /// Credentials that only the website itself may see.
@@ -71,14 +75,6 @@ impl Login {
     }
 }
 
-/// A guess without the official list: `com` and `co.kr`, but not `example.com`.
-fn is_public_suffix(domain: &str) -> bool {
-    match domain.split_once('.') {
-        None => true,
-        Some((name, country)) => name.len() <= 3 && country.len() == 2,
-    }
-}
-
 impl Session {
     /// For a stream address: the browser sent these headers for exactly this stream. Cookies
     /// stay on its website, as in the browser, wherever the playlist leads.
@@ -89,6 +85,7 @@ impl Session {
             web,
             headers,
             login: Some(Login::for_stream(stream, cookie.into_iter().collect())),
+            jar: None,
         }
     }
 
@@ -106,7 +103,12 @@ impl Session {
             web,
             headers: pick([USER_AGENT, ACCEPT_LANGUAGE]),
             login: Some(Login::for_page(page, pick([COOKIE, AUTHORIZATION]))),
+            jar: None,
         }
+    }
+
+    pub fn with_jar(self, jar: Option<Arc<Jar>>) -> Self {
+        Self { jar, ..self }
     }
 
     /// Adds the headers that the format's server requires. Its own cookies replace the browser's:
@@ -116,6 +118,7 @@ impl Session {
         let is_cookie = |(name, _): &(String, String)| name.eq_ignore_ascii_case("cookie");
         if format.headers.iter().any(is_cookie) {
             session.login = None;
+            session.jar = None;
         }
         insert_all(&mut session.headers, &format.headers);
         session
@@ -131,6 +134,64 @@ impl Session {
     ) -> Result<reqwest::Response> {
         let mut headers = self.headers.clone();
         headers.extend(extra);
+        if self.jar.is_some() {
+            return self.send_with_jar(method, url.clone(), headers, body).await;
+        }
+        let headers = self.with_credentials(headers, url);
+        let request = self
+            .web
+            .request(method, url)
+            .map_err(|_| DownloadError::InternalAddress)?;
+        Ok(request.headers(headers).body(body).send().await?)
+    }
+
+    /// Follows redirects like a browser, which picks the cookies for every address anew. The HTTP
+    /// client would drop them on the way from `example.com` to `www.example.com`.
+    async fn send_with_jar(
+        &self,
+        mut method: reqwest::Method,
+        mut url: Url,
+        mut headers: HeaderMap,
+        mut body: Vec<u8>,
+    ) -> Result<reqwest::Response> {
+        for _ in 0..=10 {
+            let request = self
+                .web
+                .single_request(method.clone(), &url)
+                .map_err(|_| DownloadError::InternalAddress)?;
+            let resp = request
+                .headers(self.with_credentials(headers.clone(), &url))
+                .body(body.clone())
+                .send()
+                .await?;
+            let status = resp.status().as_u16();
+            let target = resp.headers().get(LOCATION);
+            // Some websites leave their addresses unescaped.
+            let target = target.and_then(|v| std::str::from_utf8(v.as_bytes()).ok());
+            let Some(next) = target
+                .filter(|_| matches!(status, 301 | 302 | 303 | 307 | 308))
+                .and_then(|target| url.join(target).ok())
+                .filter(|next| matches!(next.scheme(), "http" | "https"))
+            else {
+                return Ok(resp);
+            };
+            if status == 303 || (status < 303 && method == reqwest::Method::POST) {
+                method = reqwest::Method::GET;
+                body.clear();
+                headers.remove(CONTENT_TYPE);
+            }
+            // What the site's extractor added was for the first server only.
+            if next.origin() != url.origin() {
+                headers.remove(COOKIE);
+                headers.remove(AUTHORIZATION);
+            }
+            url = next;
+        }
+        Err(DownloadError::Network("too many redirects".to_string()))
+    }
+
+    /// Adds the credentials that this address may see.
+    fn with_credentials(&self, mut headers: HeaderMap, url: &Url) -> HeaderMap {
         if let Some(login) = self.login.as_ref().filter(|l| l.covers(url)) {
             for (name, value) in &login.headers {
                 // The site's extractor may add cookies of its own.
@@ -142,11 +203,14 @@ impl Session {
                 headers.insert(name, value);
             }
         }
-        let request = self
-            .web
-            .request(method, url)
-            .map_err(|_| DownloadError::InternalAddress)?;
-        Ok(request.headers(headers).body(body).send().await?)
+        if let Some(cookies) = self.jar.as_ref().and_then(|jar| jar.header(url)) {
+            let cookies = match headers.get(COOKIE) {
+                Some(own) => join_cookies(&cookies, own),
+                None => cookies,
+            };
+            headers.insert(COOKIE, cookies);
+        }
+        headers
     }
 }
 
@@ -160,7 +224,13 @@ fn cookies(headers: &HeaderMap) -> Vec<String> {
 /// Servers take the first of two cookies with the same name, so the browser's go first.
 fn join_cookies(browser: &HeaderValue, own: &HeaderValue) -> HeaderValue {
     let joined = [browser.as_bytes(), own.as_bytes()].join(&b"; "[..]);
-    HeaderValue::from_bytes(&joined).expect("two valid values stay valid")
+    let mut value = HeaderValue::from_bytes(&joined).expect("two valid values stay valid");
+    value.set_sensitive(browser.is_sensitive());
+    value
+}
+
+pub fn has_cookies(req: &AddRequest) -> bool {
+    browser_headers(req).contains_key(COOKIE)
 }
 
 /// Headers from the browser, minus those the engine decides for itself.
@@ -220,6 +290,7 @@ impl HttpClient for Session {
         let mut session = self.clone();
         if !request.with_login {
             session.login = None;
+            session.jar = None;
         }
         let answer = fetch::with_retry(|| async {
             let (headers, body) = (headers.clone(), request.body.clone());

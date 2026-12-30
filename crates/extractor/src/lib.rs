@@ -37,4 +37,10 @@ pub trait Extractor: Send + Sync {
     fn matches(&self, url: &Url) -> bool;
 
     async fn extract(&self, ctx: &Context<'_>, url: &Url) -> Result<MediaInfo>;
+
+    /// An address on the website whose login `extract` uses. Differs from the URL's own website
+    /// for short links and old domains.
+    fn login_page(&self, url: &Url) -> Url {
+        url.clone()
+    }
 }

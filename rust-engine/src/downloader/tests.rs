@@ -42,11 +42,13 @@ impl Bench {
             download_dir_fixed: false,
             state_dir: root.join("state"),
             cors_allowed_origins: String::new(),
+            firefox_allowed: true,
             max_concurrent_downloads: 3,
             hls_concurrency: 4,
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        // Also reachable as 127.0.0.2.
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         tokio::spawn(async move { axum::serve(listener, router).await });
         Self { root, state, base }
     }
@@ -490,11 +492,41 @@ async fn website() -> (Bench, Seen) {
         async move { axum::response::Html(html) }
     };
     let expired = record.clone();
+    let members = record.clone();
     let router = Router::new()
         .route("/watch/1", get(page))
         .route(
             "/watch/private",
             get(|| async { axum::response::Html("<meta name=title content=x>") }),
+        )
+        .route(
+            "/watch/moved",
+            get(|headers: HeaderMap| async move {
+                let host = headers["host"].to_str().unwrap();
+                let port = host.rsplit_once(':').unwrap().1;
+                let target = format!("http://127.0.0.2:{port}/watch/members?이름");
+                let target = axum::http::HeaderValue::from_bytes(target.as_bytes()).unwrap();
+                (StatusCode::FOUND, [("location", target)])
+            }),
+        )
+        .route(
+            "/watch/members",
+            get(move |uri: axum::http::Uri, headers: HeaderMap| {
+                members(uri, &headers);
+                let port = headers["host"]
+                    .to_str()
+                    .unwrap()
+                    .rsplit_once(':')
+                    .unwrap()
+                    .1;
+                let video = match headers.get("cookie") {
+                    Some(cookie) if cookie == "sid=firefox-secret" => {
+                        format!("<meta name=video content='http://localhost:{port}/media/1'>")
+                    }
+                    _ => String::new(),
+                };
+                async move { axum::response::Html(format!("<meta name=title content=x>{video}")) }
+            }),
         )
         .route(
             "/media/0",
@@ -566,6 +598,60 @@ async fn a_page_address_is_extracted_and_downloaded() {
             ("/media/1".to_string(), None, referer),
         ]
     );
+}
+
+#[tokio::test]
+async fn firefox_cookies_are_used_only_when_allowed_and_needed() {
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let (mut bench, seen) = website().await;
+    bench.state.public_web = Web::unrestricted();
+    bench.state.firefox_cookies = |page| {
+        READS.fetch_add(1, Ordering::Relaxed);
+        Ok(firefox::tests::jar(page.host_str().unwrap()))
+    };
+    let allow = async |allowed| bench.state.settings.write().await.firefox_cookies = allowed;
+
+    // Off by default.
+    let error = bench.run("/watch/members").await.error.unwrap();
+    assert!(!error.contains("Firefox"), "{error}");
+    allow(true).await;
+    assert_eq!(bench.run("/watch/1").await.status, "finished");
+    assert_eq!(READS.load(Ordering::Relaxed), 0);
+
+    seen.lock().unwrap().clear();
+    let entry = bench.run("/watch/members").await;
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    assert_eq!(READS.load(Ordering::Relaxed), 1);
+    let requests = seen.lock().unwrap().clone();
+    let cookies: Vec<_> = requests.iter().map(|r| (&*r.0, r.1.as_deref())).collect();
+    assert_eq!(
+        cookies,
+        [
+            ("/watch/members", None),
+            ("/watch/members", Some("sid=firefox-secret")),
+            // Another host.
+            ("/media/1", None),
+        ]
+    );
+    let history = std::fs::read_to_string(bench.root.join("state/rust_history.json")).unwrap();
+    assert!(!history.contains("secret"));
+
+    // The page moves to another host, whose cookies are in Firefox too.
+    bench.state.firefox_cookies = |_| Ok(firefox::tests::jar("127.0.0.2"));
+    let entry = bench.run("/watch/moved").await;
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    // The one that has none.
+    seen.lock().unwrap().clear();
+    bench.state.firefox_cookies = |_| Ok(firefox::tests::jar("127.0.0.1"));
+    let error = bench.run("/watch/moved").await.error.unwrap();
+    assert!(error.contains("로그인으로도"), "{error}");
+    assert!(seen.lock().unwrap().iter().all(|r| r.1.is_none()));
+
+    let error = bench.run("/watch/private").await.error.unwrap();
+    assert!(error.contains("로그인으로도"), "{error}");
+    bench.state.firefox_cookies = |_| Err(firefox::CookieError::NoProfile);
+    let error = bench.run("/watch/private").await.error.unwrap();
+    assert!(error.contains("프로필"), "{error}");
 }
 
 #[tokio::test]

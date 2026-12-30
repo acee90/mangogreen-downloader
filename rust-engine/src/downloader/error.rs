@@ -28,11 +28,30 @@ pub enum DownloadError {
     Io(&'static str, std::io::Error),
     FfmpegMissing,
     Ffmpeg(String),
+    /// What went wrong without a login, and why Firefox's did not help.
+    LoginFailed(Box<DownloadError>, String),
 }
 
 pub type Result<T> = std::result::Result<T, DownloadError>;
 
 impl DownloadError {
+    /// Whether a login may help. Many websites hide that they want one.
+    pub fn may_need_login(&self) -> bool {
+        match self {
+            Self::WebPage => true,
+            Self::Http(status) => matches!(status.as_u16(), 401 | 403 | 404),
+            Self::Extract(e) => matches!(
+                e,
+                ExtractError::LoginRequired
+                    | ExtractError::AgeRestricted
+                    | ExtractError::Blocked
+                    | ExtractError::NotFound
+                    | ExtractError::SiteChanged(_)
+            ),
+            _ => false,
+        }
+    }
+
     /// Whether the same request may succeed when it is repeated.
     pub fn is_retryable(&self) -> bool {
         match self {
@@ -146,6 +165,7 @@ impl fmt::Display for DownloadError {
                 "ffmpeg을 찾을 수 없습니다. rust-engine/build-ffmpeg.sh를 실행하세요.",
             ),
             Self::Ffmpeg(e) => write!(f, "ffmpeg 병합 실패: {e}"),
+            Self::LoginFailed(e, note) => write!(f, "{e} {note}"),
         }
     }
 }

@@ -56,6 +56,10 @@ impl Extractor for Dailymotion {
         video_id(url).is_some()
     }
 
+    fn login_page(&self, _: &Url) -> Url {
+        parse("https://www.dailymotion.com/")
+    }
+
     async fn extract(&self, ctx: &Context<'_>, url: &Url) -> Result<MediaInfo> {
         let id = video_id(url).ok_or_else(|| ExtractError::missing("video id"))?;
         let api = format!("https://www.dailymotion.com/player/metadata/video/{id}");

@@ -23,6 +23,8 @@ impl std::error::Error for InternalAddress {}
 #[derive(Clone)]
 pub struct Web {
     client: Client,
+    /// Returns redirects instead of following them.
+    single: Client,
     /// `Some` if internal addresses are refused.
     guard: Option<Guard>,
 }
@@ -32,6 +34,7 @@ impl Web {
     pub fn unrestricted() -> Self {
         Self {
             client: build(base()),
+            single: build(base().redirect(redirect::Policy::none())),
             guard: None,
         }
     }
@@ -63,6 +66,11 @@ impl Web {
                     .redirect(redirects)
                     .dns_resolver(Arc::new(guard.clone())),
             ),
+            single: build(
+                base()
+                    .redirect(redirect::Policy::none())
+                    .dns_resolver(Arc::new(guard.clone())),
+            ),
             guard: Some(guard),
         }
     }
@@ -78,6 +86,18 @@ impl Web {
             return Err(InternalAddress);
         }
         Ok(self.client.request(method, url.clone()))
+    }
+
+    /// Like `request`, but the caller has to follow redirects.
+    pub fn single_request(
+        &self,
+        method: Method,
+        url: &Url,
+    ) -> Result<RequestBuilder, InternalAddress> {
+        if !self.allows(url) {
+            return Err(InternalAddress);
+        }
+        Ok(self.single.request(method, url.clone()))
     }
 }
 
@@ -95,6 +115,14 @@ fn base() -> ClientBuilder {
 
 fn build(builder: ClientBuilder) -> Client {
     builder.build().expect("failed to build reqwest client")
+}
+
+/// A guess without the official list: `com` and `co.kr`, but not `example.com`.
+pub fn is_public_suffix(domain: &str) -> bool {
+    match domain.split_once('.') {
+        None => true,
+        Some((name, country)) => name.len() <= 3 && country.len() == 2,
+    }
 }
 
 #[derive(Clone)]

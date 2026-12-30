@@ -528,6 +528,7 @@
       <div class="field">
         <h2 class="guide-title">주소만으로 안 받아지는 영상은 Firefox 확장으로 받으세요</h2>
         <p class="hint">확장은 브라우저에서 재생 중인 영상을 찾아 로그인 정보와 함께 이 엔진으로 보냅니다. 그래서 로그인해야 보이는 영상이나 이 화면에서 영상을 찾지 못한 페이지도 받을 수 있습니다. DRM으로 보호된 영상은 받을 수 없습니다.</p>
+        <p id="loginNeedsHttps" class="hint hidden"><strong>지금 주소로는 로그인 정보를 보내지 않습니다.</strong> 엔진이 다른 컴퓨터에 있고 https가 아니면 쿠키가 네트워크에 그대로 드러나기 때문입니다. 로그인이 필요한 영상은 엔진이 켜진 컴퓨터의 Firefox에서 받으세요.</p>
       </div>
 
       <div class="field">
@@ -554,9 +555,9 @@
     <section id="settingsView" class="settings-panel hidden">
       <div class="field">
         <label for="downloadDirInput">저장 폴더</label>
-        <input id="downloadDirInput" type="text" placeholder="/home/user/Downloads/metube">
+        <input id="downloadDirInput" type="text" placeholder="/home/user/Downloads/mangogreen">
         <div id="presetRow" class="preset-row">
-          <button type="button" class="btn btn-sm preset-dir" data-dir="~/Downloads/metube">~/Downloads/metube</button>
+          <button type="button" class="btn btn-sm preset-dir" data-dir="~/Downloads/mangogreen">~/Downloads/mangogreen</button>
           <button type="button" class="btn btn-sm preset-dir" data-dir="~/Downloads">~/Downloads</button>
           <button type="button" class="btn btn-sm preset-dir" data-dir="~/Videos">~/Videos</button>
         </div>
@@ -661,6 +662,7 @@
       // Files can be fetched where the folder cannot be opened: on another device or from a container.
       const onThisComputer = /^(localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname);
       let offerFiles = !onThisComputer;
+      document.getElementById('loginNeedsHttps').classList.toggle('hidden', onThisComputer || location.protocol === 'https:');
       let lastDone = null;
       // The folder outside the container, which the user knows it by.
       let hostDownloadDir = '';
@@ -768,6 +770,7 @@
           `Status: ${entry.status || 'error'}`,
           `Options: type=${entry.download_type || '-'}, quality=${entry.quality || '-'}, format=${entry.format || '-'}`,
           `Error: ${entry.error || entry.msg || 'unknown error'}`,
+          'Help: docs/ai-agent.md in the MangoGreen Downloader folder',
         ].join('\n');
       }
 

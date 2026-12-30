@@ -17,6 +17,7 @@ use super::progress::{Progress, Update};
 use super::session::Session;
 use super::workspace::Workspace;
 use super::{fetch, mux};
+use crate::models::{MIN_SPEED_LIMIT_KBPS, RuntimeSettings};
 
 /// A playlist and what to take from it.
 #[derive(Clone, Copy)]
@@ -153,7 +154,7 @@ pub(super) async fn download_tracks(
         session,
         keys: Mutex::default(),
     };
-    let concurrency = progress.state.settings.read().await.hls_concurrency;
+    let concurrency = connections(&*progress.state.settings.read().await);
     let segments: Vec<(PathBuf, &Segment)> = playlists
         .iter()
         .zip(first_track..)
@@ -333,6 +334,17 @@ fn decrypt_aes128_cbc(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Option<Vec<
     Some(decrypted.to_vec())
 }
 
+/// How many segments to fetch at once. Under a speed limit, too many connections would each be
+/// so slow that the server gives them up.
+fn connections(settings: &RuntimeSettings) -> usize {
+    let wanted = settings.hls_concurrency.max(1);
+    if settings.speed_limit_kbps == 0 {
+        return wanted;
+    }
+    let share = settings.speed_limit_kbps / settings.max_concurrent_downloads.max(1) as u64;
+    ((share / MIN_SPEED_LIMIT_KBPS) as usize).clamp(1, wanted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,5 +362,20 @@ mod tests {
             .unwrap();
         assert_eq!(decrypt_aes128_cbc(enc, &key, &iv).unwrap(), plain);
         assert_eq!(decrypt_aes128_cbc(&enc[..20], &key, &iv), None);
+    }
+
+    #[test]
+    fn a_speed_limit_leaves_fewer_connections() {
+        for (limit, expected) in [(0, 8), (50, 1), (600, 4), (100_000, 8)] {
+            let settings = RuntimeSettings {
+                download_dir: String::new(),
+                max_concurrent_downloads: 3,
+                hls_concurrency: 8,
+                done_retention_mode: String::new(),
+                firefox_cookies: false,
+                speed_limit_kbps: limit,
+            };
+            assert_eq!(connections(&settings), expected, "{limit}");
+        }
     }
 }

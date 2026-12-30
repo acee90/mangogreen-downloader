@@ -41,7 +41,7 @@ flowchart LR
   NM -->|"미실행 시 자동 기동"| RE["Rust 다운로드 엔진\n(127.0.0.1:8081)"]
   FF -->|"POST /add (URL + Headers)"| RE
   RE -->|"병렬 세그먼트 수신 & 복호화"| FFmpeg["ffmpeg 무손실 병합"]
-  FFmpeg -->|"MP4 / M4A 저장"| DL["~/Downloads/metube"]
+  FFmpeg -->|"MP4 / M4A 저장"| DL["~/Downloads/mangogreen"]
   DT["Tauri 데스크톱 / 트레이\n(metube-desktop)"] --- RE
 ```
 
@@ -62,6 +62,26 @@ flowchart LR
 ---
 
 ## 🚀 빠른 시작
+
+### AI 에이전트에게 맡기기
+Claude Code, Codex, Cursor처럼 터미널을 쓸 수 있는 AI 에이전트에 아래 문장을 붙여 넣으세요. Docker가 있으면 설치와 환경 구성을 알아서 합니다. 다운로드는 설치가 끝난 뒤 웹 화면에서 하면 됩니다.
+
+```text
+https://github.com/acee90/video-downloader 를 ~/mangogreen-downloader 에 클론하고, docs/ai-agent.md 를 읽은 뒤 그대로 설치해 줘. 끝나면 웹 화면 주소와 저장 폴더를 알려 줘.
+```
+
+저장 폴더나 포트를 바꾸거나 문제가 생겼을 때는 이렇게 시키세요. 웹 화면의 **에러 로그 복사**로 복사한 내용을 함께 붙이면 더 정확합니다.
+
+```text
+~/mangogreen-downloader 의 docs/ai-agent.md 를 읽고 문제를 찾아 고쳐 줘. 증상: (겪은 일)
+```
+
+직접 할 때도 명령은 같습니다.
+
+```bash
+./mangogreen setup     # 설치, 업데이트, 바꾼 설정 적용. 처음에는 5~15분 걸립니다
+./mangogreen doctor    # 문제가 있는지 확인
+```
 
 ### 1. Rust 다운로드 엔진 빌드
 ```bash
@@ -93,13 +113,13 @@ cargo build --release
 ```bash
 docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸립니다
 ```
-`http://127.0.0.1:8081`과 Firefox 확장에서 바로 사용할 수 있고, 파일은 `~/Downloads/metube`에 저장됩니다. 업데이트는 `git pull && docker compose up -d --build`입니다.
+`http://127.0.0.1:8081`과 Firefox 확장에서 바로 사용할 수 있고, 파일은 `~/Downloads/mangogreen`에 저장됩니다. 업데이트는 `git pull && ./mangogreen setup`입니다.
 
 값은 저장소 루트의 `.env` 파일로 바꿉니다.
 
 | 변수 | 기본값 | 설명 |
 | :--- | :--- | :--- |
-| `MANGOGREEN_DIR` | `~/Downloads/metube` | 파일을 저장할 폴더 |
+| `MANGOGREEN_DIR` | `~/Downloads/mangogreen` | 파일을 저장할 폴더 |
 | `MANGOGREEN_PORT` | `8081` | 접속할 포트 |
 | `MANGOGREEN_BIND` | `127.0.0.1` | 휴대폰 등 다른 기기에서도 쓰려면 `0.0.0.0`. **비밀번호가 없으므로 집 안 네트워크에서만 여세요** |
 | `PUID` / `PGID` | `1000` | 파일 소유자 번호 (`id -u`, `id -g`) |
@@ -108,11 +128,11 @@ docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸�
 
 #### 로그인이 필요한 영상은 Firefox 확장으로
 
-주소만으로 안 받아지거나 로그인해야 보이는 영상은 Firefox 쿠키 설정보다 [확장](extension-firefox)을 권합니다. 재생 중인 영상을 찾아 로그인 정보와 함께 엔진으로 보냅니다. 설치 방법은 웹 화면의 **Firefox 확장** 탭에 있습니다. 컨테이너가 켜져 있으면 데스크톱 앱 등록(`install-desktop-app.sh`)은 필요 없습니다.
+주소만으로 안 받아지거나 로그인해야 보이는 영상은 Firefox 쿠키 설정보다 [확장](extension-firefox)을 권합니다. 재생 중인 영상을 찾아 로그인 정보와 함께 엔진으로 보냅니다. 엔진이 다른 컴퓨터에 있으면 https일 때만 로그인 정보를 보냅니다. 설치 방법은 웹 화면의 **Firefox 확장** 탭에 있습니다. 컨테이너가 켜져 있으면 데스크톱 앱 등록(`install-desktop-app.sh`)은 필요 없습니다.
 
 #### 저장 폴더 바꾸기
 
-`.env`에 전체 경로를 적고 `docker compose up -d`를 다시 실행합니다. 웹 화면에서는 바꿀 수 없습니다.
+`.env`에 전체 경로를 적고 `./mangogreen setup`을 다시 실행합니다. 웹 화면에서는 바꿀 수 없습니다.
 
 ```bash
 MANGOGREEN_DIR="/home/me/Videos/mangogreen"
@@ -125,7 +145,7 @@ MANGOGREEN_DIR="/home/me/Videos/mangogreen"
 UUID=<디스크 UUID> /mnt/data ext4 defaults,nofail,x-systemd.before=docker.service 0 2
 ```
 
-데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요. 이름을 바꾸기 전(`metube-engine`)에 켠 컨테이너가 있으면 한 번은 `docker compose up -d --build --remove-orphans`로 업데이트하세요. `.env`의 `METUBE_*` 값은 계속 쓸 수 있습니다.
+데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요. 이름을 바꾸기 전에 `~/Downloads/metube`에 받았다면 한 번은 `./mangogreen setup`으로 업데이트하세요. 폴더 이름을 `~/Downloads/mangogreen`으로 바꿔 파일과 기록을 이어 쓰고, 이전 컨테이너(`metube-engine`)도 정리합니다. Docker 없이 쓴다면 엔진을 끄고 `mv ~/Downloads/metube ~/Downloads/mangogreen`을 실행한 뒤, 웹 화면 설정의 저장 폴더를 확인하세요. `.env`의 `METUBE_*` 값은 계속 쓸 수 있습니다.
 
 ---
 
@@ -135,7 +155,7 @@ UUID=<디스크 UUID> /mnt/data ext4 defaults,nofail,x-systemd.before=docker.ser
 | :--- | :--- | :--- |
 | `HOST` | `127.0.0.1` | 엔진 바인딩 호스트 |
 | `PORT` | `8081` | 엔진 리스닝 포트 |
-| `DOWNLOAD_DIR` | `~/Downloads/metube` | 다운로드 파일 저장 경로 |
+| `DOWNLOAD_DIR` | `~/Downloads/mangogreen` | 다운로드 파일 저장 경로 |
 | `DOWNLOAD_DIR_FIXED` | (없음) | `true`면 화면에서 저장 폴더를 바꿀 수 없음. Docker 이미지의 기본값 |
 | `HOST_DOWNLOAD_DIR` | (없음) | 화면에 표시할 저장 폴더의 실제 경로. `compose.yaml`이 `MANGOGREEN_DIR` 값으로 채움 |
 | `STATE_DIR` | `$DOWNLOAD_DIR/.metube` | 기록(`rust_history.json`)·설정(`rust_settings.json`)·임시 세그먼트 경로 |

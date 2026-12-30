@@ -14,10 +14,10 @@ services:
       # 집 안의 다른 기기에서도 쓰려면 MANGOGREEN_BIND=0.0.0.0
       - "${MANGOGREEN_BIND:-${METUBE_BIND:-127.0.0.1}}:${MANGOGREEN_PORT:-${METUBE_PORT:-8081}}:8081"
     volumes:
-      - "${MANGOGREEN_DIR:-${METUBE_DIR:-${HOME}/Downloads/metube}}:/downloads"
+      - "${MANGOGREEN_DIR:-${METUBE_DIR:-${HOME}/Downloads/mangogreen}}:/downloads"
     environment:
       # 웹 화면에 보여줄 저장 폴더. 위 volumes의 왼쪽 경로와 같아야 합니다.
-      HOST_DOWNLOAD_DIR: "${MANGOGREEN_DIR:-${METUBE_DIR:-${HOME}/Downloads/metube}}"
+      HOST_DOWNLOAD_DIR: "${MANGOGREEN_DIR:-${METUBE_DIR:-${HOME}/Downloads/mangogreen}}"
       # 받은 파일의 소유자. id -u와 id -g로 확인합니다.
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"

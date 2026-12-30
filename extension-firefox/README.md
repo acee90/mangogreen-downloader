@@ -15,8 +15,12 @@ Firefox 사이드바(`sidebar_action`)에서 현재 탭의 동영상/오디오 �
 
 ---
 
-## 2. 로컬 엔진 연결하기
+## 2. 엔진 연결하기
 
+### Docker로 설치했을 때
+`./mangogreen setup`으로 설치했다면 더 할 일이 없습니다. 포트를 바꿨다면 **설정 → 엔진 주소**만 맞추세요. 동시 다운로드 수는 엔진의 웹 화면에서 바꿉니다. 아래의 데스크톱 등록까지 하면 두 엔진이 같은 포트를 두고 부딪힙니다.
+
+### Docker 없이 쓸 때
 저장소 루트에서 한 번만 실행합니다. Python은 필요하지 않습니다.
 
 ```bash
@@ -31,7 +35,7 @@ Firefox 사이드바(`sidebar_action`)에서 현재 탭의 동영상/오디오 �
 - 엔진은 스스로 종료되지 않습니다. 트레이의 **종료**를 누르거나 `pkill mangogreen-engi`를 실행하세요.
 - 저장소를 옮기거나 이름을 바꾸기 전(`metube-rust-engine`)에 설치했다면 `./install-desktop-app.sh`를 다시 실행하세요. 켜져 있는 이전 엔진은 `pkill -f metube-rust-engine`으로 끕니다.
 
-기본 주소는 `http://127.0.0.1:8081`, 저장 폴더는 `~/Downloads/metube`입니다.
+기본 주소는 `http://127.0.0.1:8081`, 저장 폴더는 `~/Downloads/mangogreen`입니다.
 
 ---
 

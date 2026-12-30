@@ -36,7 +36,7 @@ Docker Desktop은 설치한 뒤 한 번 실행하세요. Windows에서는 Docker
 
 ### 2. 내려받고 켜기
 ```bash
-git clone https://github.com/acee90/video-downloader ~/mangogreen-downloader
+git clone https://github.com/acee90/mangogreen-downloader ~/mangogreen-downloader
 cd ~/mangogreen-downloader
 ./mangogreen setup
 ```
@@ -53,7 +53,7 @@ cd ~/mangogreen-downloader
 Claude Code, Codex, Cursor처럼 터미널을 쓸 수 있는 AI 에이전트에 붙여 넣으세요.
 
 ```text
-https://github.com/acee90/video-downloader 를 ~/mangogreen-downloader 에 클론하고, docs/ai-agent.md 를 읽은 뒤 그대로 설치해 줘. 끝나면 웹 화면 주소와 저장 폴더를 알려 줘.
+https://github.com/acee90/mangogreen-downloader 를 ~/mangogreen-downloader 에 클론하고, docs/ai-agent.md 를 읽은 뒤 그대로 설치해 줘. 끝나면 웹 화면 주소와 저장 폴더를 알려 줘.
 ```
 
 설정을 바꾸거나 문제가 생겼을 때는 이렇게 시킵니다. 웹 화면의 **에러 로그 복사**로 복사한 내용을 함께 붙이면 더 정확합니다.

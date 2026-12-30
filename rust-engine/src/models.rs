@@ -1,12 +1,13 @@
+use metube_extractor::Extractor;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::{RwLock, watch};
 use url::Url;
 
 use crate::downloader::JobLimiter;
+use crate::net::Web;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -49,7 +50,7 @@ impl Config {
         let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS")
             .ok()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "*".to_string());
+            .unwrap_or_default();
 
         let max_concurrent_downloads = std::env::var("MAX_CONCURRENT_DOWNLOADS")
             .ok()
@@ -133,6 +134,8 @@ pub struct DownloadEntry {
     #[serde(default)]
     pub estimated_size: Option<u64>,
     pub filename: Option<String>,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
     pub msg: Option<String>,
     pub error: Option<String>,
     pub timestamp: u64,
@@ -208,7 +211,11 @@ pub struct QueueStore {
 #[derive(Clone)]
 pub struct AppState {
     pub config: Config,
-    pub client: reqwest::Client,
+    pub web: Web,
+    /// For everything that a website's extractor asks for or points to.
+    pub public_web: Web,
+    /// Replaced in tests.
+    pub find_site: fn(&Url) -> Option<&'static dyn Extractor>,
     pub limiter: JobLimiter,
     pub settings: Arc<RwLock<RuntimeSettings>>,
     pub store: Arc<RwLock<QueueStore>>,
@@ -216,18 +223,6 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: Config) -> Self {
-        let client = reqwest::Client::builder()
-            .user_agent(
-                "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0",
-            )
-            .http1_title_case_headers()
-            .pool_max_idle_per_host(16)
-            .connect_timeout(Duration::from_secs(15))
-            // A stalled connection has to fail before it can be retried.
-            .read_timeout(Duration::from_secs(30))
-            .build()
-            .expect("failed to build reqwest client");
-
         let done = load_done_history(&config.state_dir);
         let settings = load_runtime_settings(&config);
         let max_concurrent = settings.max_concurrent_downloads;
@@ -236,7 +231,9 @@ impl AppState {
             limiter: JobLimiter::new(max_concurrent),
             settings: Arc::new(RwLock::new(settings)),
             config,
-            client,
+            web: Web::unrestricted(),
+            public_web: Web::public_only(),
+            find_site: metube_extractor::find,
             store: Arc::new(RwLock::new(QueueStore {
                 queue: HashMap::new(),
                 done,
@@ -318,6 +315,9 @@ pub fn now_nanos() -> u64 {
         .unwrap_or(0)
 }
 
+/// Leaves room for a number and the extension.
+const MAX_STEM_BYTES: usize = 230;
+
 pub fn sanitize_filename_component(raw: &str, max_len: usize) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut prev_space = false;
@@ -338,10 +338,21 @@ pub fn sanitize_filename_component(raw: &str, max_len: usize) -> String {
         }
     }
     let trimmed = out.trim_matches(|c: char| c == '.' || c.is_whitespace());
-    let truncated: String = trimmed.chars().take(max_len).collect();
+    let mut truncated: String = trimmed.chars().take(max_len).collect();
+    // File names are limited to 255 bytes, and one character can take four.
+    while truncated.len() > MAX_STEM_BYTES {
+        truncated.pop();
+    }
     truncated
         .trim_matches(|c: char| c == '.' || c.is_whitespace())
         .to_string()
+}
+
+/// The extension of the file in the address, in lower case.
+pub fn url_extension(url: &Url) -> Option<String> {
+    let name = url.path_segments()?.next_back()?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_ascii_lowercase())
 }
 
 pub fn derive_base_name_and_ext(
@@ -422,6 +433,8 @@ mod tests {
             sanitize_filename_component("  ../Test: %100 <Video> | ok  ", 50),
             "Test 100 Video ok"
         );
+        let long = sanitize_filename_component(&"🎬".repeat(90), 90);
+        assert_eq!(long.len(), 228);
         let (title, ext) = derive_base_name_and_ext(
             "https://cdn.example.com/1080p/video.m3u8?token=abc",
             "My Show: Ep 1",

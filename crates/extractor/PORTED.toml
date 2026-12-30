@@ -1,0 +1,17 @@
+# Which yt-dlp file each extractor follows. `version` is the yt-dlp release that was last
+# compared with ours, `left_out` says what was not ported on purpose, and `check` is a public
+# video for rust-engine/check-sites.sh. Scripts read this file line by line: keep one key a line.
+
+[[site]]
+name = "chzzk"
+source = "yt_dlp/extractor/chzzk.py"
+version = "2026.12.12"
+check = "https://chzzk.naver.com/video/1980"
+left_out = ["live broadcasts", "subtitles"]
+
+[[site]]
+name = "streamable"
+source = "yt_dlp/extractor/streamable.py"
+version = "2026.12.12"
+check = "https://streamable.com/moo"
+left_out = []

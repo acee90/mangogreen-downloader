@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::hls::MediaPlaylist;
+
 /// What an extractor found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MediaInfo {
@@ -20,17 +22,21 @@ pub struct Format {
     pub bitrate: Option<u64>,
     pub video: Codec,
     pub audio: Codec,
+    /// The address of the format that holds this video's sound, if the site pairs them.
+    pub sound: Option<String>,
     /// Headers that the media server requires.
     pub headers: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Protocol {
     /// One plain file.
     #[default]
     Http,
     /// An HLS media playlist.
     Hls,
+    /// Segments that are already known, as from a DASH manifest. The URL is not used.
+    Segments(MediaPlaylist),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

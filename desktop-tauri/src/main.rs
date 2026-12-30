@@ -59,7 +59,6 @@ fn ensure_engine_running() {
         .env("PORT", "8081")
         .env("DOWNLOAD_DIR", &dl_dir)
         .env("STATE_DIR", &state_dir)
-        .env("CORS_ALLOWED_ORIGINS", "*")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

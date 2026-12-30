@@ -1,0 +1,247 @@
+//! What the requests of one job have in common.
+
+use metube_extractor::{Format, HttpClient, Method, Request, Response};
+use reqwest::header::{
+    ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, HeaderMap, HeaderName, HeaderValue,
+    RANGE, USER_AGENT,
+};
+use url::Url;
+
+use super::error::{DownloadError, Result};
+use super::fetch;
+use crate::models::AddRequest;
+use crate::net::Web;
+
+#[derive(Clone)]
+pub struct Session {
+    web: Web,
+    headers: HeaderMap,
+    login: Option<Login>,
+}
+
+/// Credentials that only the website itself may see.
+#[derive(Clone)]
+struct Login {
+    /// The website's host. Subdomains belong to it, unless it is an IP address.
+    site: String,
+    has_subdomains: bool,
+    secure: bool,
+    headers: HeaderMap,
+}
+
+impl Login {
+    /// Whether the address is the website's: its host or a subdomain, and not less secure.
+    fn covers(&self, url: &Url) -> bool {
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        let same_site = host == self.site
+            || (self.has_subdomains
+                && host
+                    .strip_suffix(&self.site)
+                    .is_some_and(|rest| rest.ends_with('.')));
+        same_site && (url.scheme() == "https" || !self.secure)
+    }
+
+    fn for_page(page: &Url, headers: HeaderMap) -> Self {
+        let host = page.host_str().unwrap_or("");
+        Self {
+            site: host.strip_prefix("www.").unwrap_or(host).to_string(),
+            has_subdomains: page.domain().is_some(),
+            secure: page.scheme() == "https",
+            headers,
+        }
+    }
+
+    /// Streams often spread over sibling hosts such as `v1.cdn.example` and `v2.cdn.example`.
+    fn for_stream(stream: &Url, headers: HeaderMap) -> Self {
+        let mut login = Self::for_page(stream, headers);
+        if login.has_subdomains
+            && let Some((_, parent)) = login.site.split_once('.')
+            && !is_public_suffix(parent)
+        {
+            login.site = parent.to_string();
+        }
+        login
+    }
+}
+
+/// A guess without the official list: `com` and `co.kr`, but not `example.com`.
+fn is_public_suffix(domain: &str) -> bool {
+    match domain.split_once('.') {
+        None => true,
+        Some((name, country)) => name.len() <= 3 && country.len() == 2,
+    }
+}
+
+impl Session {
+    /// For a stream address: the browser sent these headers for exactly this stream. Cookies
+    /// stay on its website, as in the browser, wherever the playlist leads.
+    pub fn for_stream(web: Web, req: &AddRequest, stream: &Url) -> Self {
+        let mut headers = browser_headers(req);
+        let cookie = headers.remove(COOKIE).map(|value| (COOKIE, value));
+        Self {
+            web,
+            headers,
+            login: Some(Login::for_stream(stream, cookie.into_iter().collect())),
+        }
+    }
+
+    /// For the address of a web page. Requests go to many hosts, so credentials are limited to
+    /// the website, and `Referer` and the like are up to the extractor.
+    pub fn for_page(web: Web, req: &AddRequest, page: &Url) -> Self {
+        let given = browser_headers(req);
+        let pick = |names: [HeaderName; 2]| -> HeaderMap {
+            names
+                .into_iter()
+                .filter_map(|name| given.get(&name).cloned().map(|value| (name, value)))
+                .collect()
+        };
+        Self {
+            web,
+            headers: pick([USER_AGENT, ACCEPT_LANGUAGE]),
+            login: Some(Login::for_page(page, pick([COOKIE, AUTHORIZATION]))),
+        }
+    }
+
+    /// Adds the headers that the format's server requires.
+    pub fn for_format(&self, format: &Format) -> Self {
+        let mut session = self.clone();
+        insert_all(&mut session.headers, &format.headers);
+        session
+    }
+
+    /// Sends a request with these headers besides the usual ones. Any status is a response.
+    pub async fn send(
+        &self,
+        method: reqwest::Method,
+        url: &Url,
+        extra: HeaderMap,
+        body: Vec<u8>,
+    ) -> Result<reqwest::Response> {
+        let mut headers = HeaderMap::new();
+        if let Some(login) = self.login.as_ref().filter(|l| l.covers(url)) {
+            headers.extend(login.headers.clone());
+        }
+        headers.extend(self.headers.clone());
+        headers.extend(extra);
+        let request = self
+            .web
+            .request(method, url)
+            .map_err(|_| DownloadError::InternalAddress)?;
+        Ok(request.headers(headers).body(body).send().await?)
+    }
+}
+
+/// Headers from the browser, minus those the engine decides for itself.
+fn browser_headers(req: &AddRequest) -> HeaderMap {
+    let mut map = HeaderMap::new();
+    if let Some(overrides) = &req.ytdl_options_overrides {
+        insert_all(&mut map, &overrides.http_headers);
+    }
+    map.remove(RANGE);
+    map.remove(ACCEPT_ENCODING);
+    map
+}
+
+/// Skips headers that are not valid HTTP.
+fn insert_all<'a, T>(map: &mut HeaderMap, headers: T)
+where
+    T: IntoIterator,
+    T::Item: HeaderPair<'a>,
+{
+    for pair in headers {
+        let (name, value) = pair.pair();
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            map.insert(name, value);
+        }
+    }
+}
+
+trait HeaderPair<'a> {
+    fn pair(self) -> (&'a str, &'a str);
+}
+
+impl<'a> HeaderPair<'a> for (&'a String, &'a String) {
+    fn pair(self) -> (&'a str, &'a str) {
+        (self.0, self.1)
+    }
+}
+
+impl<'a> HeaderPair<'a> for &'a (String, String) {
+    fn pair(self) -> (&'a str, &'a str) {
+        (&self.0, &self.1)
+    }
+}
+
+/// The network access of extractors.
+#[async_trait::async_trait]
+impl HttpClient for Session {
+    async fn send(&self, request: Request) -> std::result::Result<Response, String> {
+        let method = match request.method {
+            Method::Get => reqwest::Method::GET,
+            Method::Post => reqwest::Method::POST,
+        };
+        let mut headers = HeaderMap::new();
+        insert_all(&mut headers, &request.headers);
+        let answer = fetch::with_retry(|| async {
+            let (headers, body) = (headers.clone(), request.body.clone());
+            let resp = Session::send(self, method.clone(), &request.url, headers, body).await?;
+            let status = DownloadError::Http(resp.status());
+            if status.is_retryable() {
+                return Err(status);
+            }
+            Ok(Response {
+                status: resp.status().as_u16(),
+                url: resp.url().clone(),
+                body: resp.bytes().await?.to_vec(),
+            })
+        })
+        .await;
+        match answer {
+            Err(DownloadError::Http(status)) => Ok(Response {
+                status: status.as_u16(),
+                url: request.url,
+                body: Vec::new(),
+            }),
+            other => other.map_err(|e| match e {
+                DownloadError::Network(e) => e,
+                e => e.to_string(),
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_stays_on_the_website() {
+        let url = |url: &str| Url::parse(url).unwrap();
+        let covers = |page: &str, target: &str| {
+            Login::for_page(&url(page), HeaderMap::new()).covers(&url(target))
+        };
+        let page = "https://www.video.example/watch";
+        assert!(covers(page, "https://www.video.example/api"));
+        assert!(covers(page, "https://api.video.example/v1"));
+        assert!(!covers(page, "http://www.video.example/api"));
+        assert!(!covers(page, "https://cdn.example/v.mp4"));
+        assert!(!covers(page, "https://evilvideo.example/"));
+        assert!(!covers("http://1.2.3.4/", "http://9.1.2.3.4.example/"));
+
+        let covers = |stream: &str, target: &str| {
+            Login::for_stream(&url(stream), HeaderMap::new()).covers(&url(target))
+        };
+        let stream = "https://v1.video.example/a.m3u8";
+        assert!(covers(stream, "https://v2.video.example/1.ts"));
+        assert!(!covers(stream, "https://cdn.example/1.ts"));
+        assert!(covers("https://video.co.kr/a", "https://v.video.co.kr/1"));
+        assert!(!covers("https://video.co.kr/a", "https://other.co.kr/1"));
+        assert!(!covers("https://video.com/a", "https://other.com/1"));
+        assert!(!covers("http://10.0.0.1/a", "http://10.0.0.2/1"));
+    }
+}

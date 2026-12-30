@@ -41,3 +41,15 @@ Firefox 사이드바(`sidebar_action`)에서 현재 탭의 동영상/오디오 �
 ```bash
 node --test extension-firefox/tests/*.test.cjs
 ```
+
+---
+
+## 5. AMO 서명과 비밀키 (Infisical)
+
+Firefox AMO 서명용 자격 증명(`FIREFOX_JWT_ISSUER`, `FIREFOX_JWT_SECRET`)은 `.gitignore`로 Git 추적에서 제외되어 있으며, **Infisical**의 `video-downloader` 프로젝트(`dev` 환경)에서 관리합니다.
+
+```bash
+# Infisical로 비밀키를 주입해 AMO 릴리스 스크립트 실행
+# 채널은 unlisted(직접 배포) 또는 listed(AMO 공개) 중에서 선택
+infisical run --env=dev -- ./extension-firefox/release-amo.sh --sign --channel unlisted
+```

@@ -57,9 +57,10 @@ __pycache__
 # Local secrets & agent workspace
 .env
 .env.*
+!.env.example
 .agents/
 
-# Rust / Tauri build artifacts
+# Rust build artifacts
 target/
 
 # Firefox extension packaged artifacts

@@ -15,6 +15,13 @@ cargo build --release
 ./start-rust-engine.sh
 ```
 
+## 환경 변수
+
+| 변수 | 기본값 | 설명 |
+| :
+
+Docker로 설치했다면 이 값 대신 저장소 루트의 `.env`를 씁니다([예시](../.env.example)).
+
 ## ffmpeg
 
 HLS와 DASH 조각이나 따로 받은 영상과 음성을 MP4, WebM, M4A로 합칠 때만 사용합니다. `build-ffmpeg.sh`는 필요한 부품만 담은 정적 ffmpeg(약 4MB)을 엔진 옆에 `mangogreen-ffmpeg`으로 만듭니다. C 컴파일러와 `make`가 필요합니다.

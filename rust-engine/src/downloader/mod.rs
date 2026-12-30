@@ -23,6 +23,7 @@ use url::Url;
 
 use crate::firefox::{self, Jar};
 use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos, url_extension};
+use crate::net::Web;
 use control::{Gate, hold_place, wait_open, wait_until};
 pub use control::{JobControl, JobSignals, job_control};
 use error::{DownloadError, Result};
@@ -190,7 +191,8 @@ async fn download(
     }
 
     let (stem, ext) = derive_base_name_and_ext(url, &req.custom_name_prefix, &req.download_type);
-    let session = Session::for_stream(state.web.clone(), req, &parsed).with_jar(jar.cloned());
+    let web = Web::for_stream(&state.public_web, &state.web, &parsed).await;
+    let session = Session::for_stream(web, req, &parsed).with_jar(jar.cloned());
     let mut kind = media;
     let mut response = None;
     if !matches!(kind.as_deref(), Some("m3u8" | "mpd")) {

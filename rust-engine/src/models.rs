@@ -289,8 +289,9 @@ pub struct QueueStore {
 pub struct AppState {
     pub config: Config,
     pub auth: Arc<Auth>,
+    /// For streams of servers in the local network.
     pub web: Web,
-    /// For everything that a website's extractor asks for or points to.
+    /// For everything on the internet and where it leads.
     pub public_web: Web,
     /// Replaced in tests.
     pub find_site: fn(&Url) -> Option<&'static dyn Extractor>,

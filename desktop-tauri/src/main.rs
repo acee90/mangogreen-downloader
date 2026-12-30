@@ -29,7 +29,7 @@ fn find_engine_binary() -> Option<PathBuf> {
     let in_repo = exe
         .ancestors()
         .nth(4)
-        .map(|repo| repo.join("rust-engine/target/release/metube-rust-engine"));
+        .map(|repo| repo.join("target/release/metube-rust-engine"));
     std::iter::once(beside).chain(in_repo).find(|p| p.is_file())
 }
 

@@ -60,8 +60,7 @@ __pycache__
 .agents/
 
 # Rust / Tauri build artifacts
-rust-engine/target/
-desktop-tauri/target/
+target/
 
 # Firefox extension packaged artifacts
 extension-firefox/*.zip

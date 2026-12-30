@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN_PATH="${SCRIPT_DIR}/target/release/metube-rust-engine"
+BIN_PATH="${SCRIPT_DIR}/../target/release/metube-rust-engine"
 
 export HOST="${HOST:-127.0.0.1}"
 export PORT="${PORT:-8081}"

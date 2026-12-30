@@ -16,7 +16,9 @@ use crate::hls::{
     decrypt_aes128_cbc, is_master_playlist, parse_media_playlist, select_variant_url,
     sequence_to_iv,
 };
-use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos, unique_output_path};
+use crate::models::{
+    AddRequest, AppState, derive_base_name_and_ext, now_nanos, unique_output_path,
+};
 
 const MAX_RETRIES: usize = 3;
 const DASH_UNSUPPORTED: &str = "DASH(.mpd) 스트림은 아직 지원하지 않습니다.";
@@ -94,7 +96,7 @@ pub async fn run_download_job(
                         .iter()
                         .map(|(k, v)| (k.clone(), v.timestamp))
                         .collect();
-                    items.sort_by(|a, b| b.1.cmp(&a.1));
+                    items.sort_by_key(|item| std::cmp::Reverse(item.1));
                     for (old_key, _) in items.into_iter().skip(20) {
                         guard.done.remove(&old_key);
                     }
@@ -129,6 +131,7 @@ fn build_header_map(req: &AddRequest) -> HeaderMap {
     map
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn update_progress(
     state: &AppState,
     url: &str,
@@ -222,7 +225,9 @@ async fn execute_download(
 /// Responses that would otherwise be saved as a broken "video" file.
 fn unsupported_content(content_type: &str) -> Option<&'static str> {
     if content_type.contains("text/html") || content_type.contains("application/xhtml") {
-        Some("영상 파일이 아니라 웹페이지 주소입니다. 브라우저 확장이 감지한 스트림 주소를 사용하세요.")
+        Some(
+            "영상 파일이 아니라 웹페이지 주소입니다. 브라우저 확장이 감지한 스트림 주소를 사용하세요.",
+        )
     } else if content_type.contains("dash+xml") {
         Some(DASH_UNSUPPORTED)
     } else {
@@ -374,13 +379,15 @@ async fn download_hls(
     .await;
 
     let mut playlist_url = Url::parse(url).map_err(|e| format!("URL 파싱 오류: {e}"))?;
-    let mut playlist_text = fetch_text_with_retry(&state.client, playlist_url.as_str(), headers).await?;
+    let mut playlist_text =
+        fetch_text_with_retry(&state.client, playlist_url.as_str(), headers).await?;
 
     if is_master_playlist(&playlist_text) {
         let chosen = select_variant_url(&playlist_text, &playlist_url, &req.quality)
             .ok_or_else(|| "재생 가능한 HLS 스트림을 찾지 못했습니다.".to_string())?;
         playlist_url = Url::parse(&chosen).map_err(|e| format!("변형 URL 오류: {e}"))?;
-        playlist_text = fetch_text_with_retry(&state.client, playlist_url.as_str(), headers).await?;
+        playlist_text =
+            fetch_text_with_retry(&state.client, playlist_url.as_str(), headers).await?;
     }
 
     let media = parse_media_playlist(&playlist_text, &playlist_url);
@@ -443,81 +450,85 @@ async fn download_hls_segments_and_mux(
     let client = state.client.clone();
     let concurrency = state.settings.read().await.hls_concurrency;
 
-    let seg_results: Vec<Result<(usize, PathBuf), String>> = stream::iter(segments.iter().cloned().enumerate())
-        .map(|(idx, seg)| {
-            let client = client.clone();
-            let headers = headers.clone();
-            let key_cache = Arc::clone(&key_cache);
-            let completed_segs = Arc::clone(&completed_segs);
-            let downloaded_bytes = Arc::clone(&downloaded_bytes);
-            let state = state.clone();
-            let url = url.to_string();
-            let cancel_rx = cancel_rx.clone();
-            let temp_dir = temp_dir.to_path_buf();
+    let seg_results: Vec<Result<(usize, PathBuf), String>> =
+        stream::iter(segments.iter().cloned().enumerate())
+            .map(|(idx, seg)| {
+                let client = client.clone();
+                let headers = headers.clone();
+                let key_cache = Arc::clone(&key_cache);
+                let completed_segs = Arc::clone(&completed_segs);
+                let downloaded_bytes = Arc::clone(&downloaded_bytes);
+                let state = state.clone();
+                let url = url.to_string();
+                let cancel_rx = cancel_rx.clone();
+                let temp_dir = temp_dir.to_path_buf();
 
-            async move {
-                if *cancel_rx.borrow() {
-                    return Err("취소됨".to_string());
-                }
+                async move {
+                    if *cancel_rx.borrow() {
+                        return Err("취소됨".to_string());
+                    }
 
-                let raw = fetch_bytes_with_retry(&client, &seg.url, &headers).await?;
-                let payload = if let Some(key_spec) = seg.key {
-                    let key_bytes = {
-                        let mut cache = key_cache.lock().await;
-                        if let Some(cached) = cache.get(&key_spec.uri) {
-                            *cached
-                        } else {
-                            let fetched = fetch_bytes_with_retry(&client, &key_spec.uri, &headers).await?;
-                            let arr: [u8; 16] = fetched
-                                .as_slice()
-                                .try_into()
-                                .map_err(|_| "AES-128 키 길이가 16바이트가 아닙니다.".to_string())?;
-                            cache.insert(key_spec.uri.clone(), arr);
-                            arr
-                        }
+                    let raw = fetch_bytes_with_retry(&client, &seg.url, &headers).await?;
+                    let payload = if let Some(key_spec) = seg.key {
+                        let key_bytes = {
+                            let mut cache = key_cache.lock().await;
+                            if let Some(cached) = cache.get(&key_spec.uri) {
+                                *cached
+                            } else {
+                                let fetched =
+                                    fetch_bytes_with_retry(&client, &key_spec.uri, &headers)
+                                        .await?;
+                                let arr: [u8; 16] =
+                                    fetched.as_slice().try_into().map_err(|_| {
+                                        "AES-128 키 길이가 16바이트가 아닙니다.".to_string()
+                                    })?;
+                                cache.insert(key_spec.uri.clone(), arr);
+                                arr
+                            }
+                        };
+                        let iv = key_spec.iv.unwrap_or_else(|| sequence_to_iv(seg.sequence));
+                        decrypt_aes128_cbc(&raw, &key_bytes, &iv)?
+                    } else {
+                        raw
                     };
-                    let iv = key_spec.iv.unwrap_or_else(|| sequence_to_iv(seg.sequence));
-                    decrypt_aes128_cbc(&raw, &key_bytes, &iv)?
-                } else {
-                    raw
-                };
 
-                let seg_path = temp_dir.join(format!("seg_{idx:06}.bin"));
-                tokio::fs::write(&seg_path, &payload)
-                    .await
-                    .map_err(|e| format!("세그먼트 쓰기 실패: {e}"))?;
+                    let seg_path = temp_dir.join(format!("seg_{idx:06}.bin"));
+                    tokio::fs::write(&seg_path, &payload)
+                        .await
+                        .map_err(|e| format!("세그먼트 쓰기 실패: {e}"))?;
 
-                let done = completed_segs.fetch_add(1, Ordering::Relaxed) + 1;
-                let total_b = downloaded_bytes.fetch_add(payload.len() as u64, Ordering::Relaxed)
-                    + payload.len() as u64;
+                    let done = completed_segs.fetch_add(1, Ordering::Relaxed) + 1;
+                    let total_b = downloaded_bytes
+                        .fetch_add(payload.len() as u64, Ordering::Relaxed)
+                        + payload.len() as u64;
 
-                if done == 1 || done % 4 == 0 || done as usize == total_segs {
-                    let elapsed = start.elapsed().as_secs_f64().max(0.001);
-                    let speed = total_b as f64 / elapsed;
-                    let pct = (done as f64 / total_segs as f64) * 98.0;
-                    let seg_rate = done as f64 / elapsed;
-                    let eta = (total_segs as f64 - done as f64) / seg_rate.max(0.01);
-                    let est_total = ((total_b as f64 / done as f64) * total_segs as f64) as u64;
-                    update_progress(
-                        &state,
-                        &url,
-                        "downloading",
-                        Some(pct),
-                        Some(speed),
-                        Some(eta),
-                        Some(total_b),
-                        Some(est_total),
-                        None,
-                    )
-                    .await;
+                    if done == 1 || done.is_multiple_of(4) || done as usize == total_segs {
+                        let elapsed = start.elapsed().as_secs_f64().max(0.001);
+                        let speed = total_b as f64 / elapsed;
+                        let pct = (done as f64 / total_segs as f64) * 98.0;
+                        let seg_rate = done as f64 / elapsed;
+                        let eta = (total_segs as f64 - done as f64) / seg_rate.max(0.01);
+                        let est_total = ((total_b as f64 / done as f64) * total_segs as f64) as u64;
+                        update_progress(
+                            &state,
+                            &url,
+                            "downloading",
+                            Some(pct),
+                            Some(speed),
+                            Some(eta),
+                            Some(total_b),
+                            Some(est_total),
+                            None,
+                        )
+                        .await;
+                    }
+
+                    Ok((idx, seg_path))
                 }
-
-                Ok((idx, seg_path))
-            }
-        })
-        .buffer_unordered(concurrency)
-        .collect()
-        .await;
+            })
+            .buffer_unordered(concurrency)
+            .collect()
+            .await;
 
     let mut ordered_paths = vec![PathBuf::new(); total_segs];
     for res in seg_results {
@@ -589,7 +600,9 @@ async fn download_hls_segments_and_mux(
 
 /// The small ffmpeg shipped beside the engine, if it is there.
 fn bundled_ffmpeg() -> Option<PathBuf> {
-    let path = std::env::current_exe().ok()?.with_file_name("metube-ffmpeg");
+    let path = std::env::current_exe()
+        .ok()?
+        .with_file_name("metube-ffmpeg");
     path.is_file().then_some(path)
 }
 

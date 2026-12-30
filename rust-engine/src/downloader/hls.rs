@@ -27,13 +27,13 @@ pub struct Source<'a> {
     pub audio_only: bool,
 }
 
-/// Saves the playlist's stream to the workspace's output file and returns its size.
+/// Saves the playlist's stream to the workspace's output file.
 pub async fn download(
     progress: Progress<'_>,
     session: &Session,
     source: Source<'_>,
     workspace: &Workspace,
-) -> Result<u64> {
+) -> Result<()> {
     progress
         .report(
             "preparing",
@@ -53,10 +53,7 @@ pub async fn download(
     } else {
         mux::video(&tracks[0], tracks.get(1).map(PathBuf::as_path), output).await?;
     }
-    let meta = tokio::fs::metadata(output)
-        .await
-        .map_err(|e| DownloadError::Io("파일 확인", e))?;
-    Ok(meta.len())
+    Ok(())
 }
 
 /// The media playlist to save, followed by its separate audio track, if there is one.
@@ -85,7 +82,7 @@ pub(super) async fn load_playlists(
 }
 
 /// Refuses playlists that would end up as a broken or incomplete file.
-fn usable(playlist: MediaPlaylist) -> Result<MediaPlaylist> {
+pub(super) fn usable(playlist: MediaPlaylist) -> Result<MediaPlaylist> {
     if let Some(method) = playlist.unsupported_encryption {
         return Err(DownloadError::EncryptionUnsupported(method));
     }

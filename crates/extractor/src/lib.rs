@@ -9,6 +9,7 @@
 //! This crate must not depend on the engine, so that it can move to its own repository later.
 
 mod context;
+pub mod dash;
 mod error;
 pub mod hls;
 mod http;

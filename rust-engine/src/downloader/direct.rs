@@ -33,13 +33,21 @@ pub fn content_type(resp: &Response) -> String {
         .to_ascii_lowercase()
 }
 
+/// Whether the response is a playlist rather than the media itself.
+pub fn is_playlist(resp: &Response) -> bool {
+    let content_type = content_type(resp);
+    content_type.contains("mpegurl") || is_dash(&content_type)
+}
+
+pub fn is_dash(content_type: &str) -> bool {
+    content_type.contains("dash+xml")
+}
+
 /// Refuses responses that would otherwise be saved as a broken "video" file.
 fn reject_unsupported(resp: &Response) -> Result<()> {
     let content_type = content_type(resp);
     if content_type.contains("text/html") || content_type.contains("application/xhtml") {
         Err(DownloadError::WebPage)
-    } else if content_type.contains("dash+xml") {
-        Err(DownloadError::DashUnsupported)
     } else {
         Ok(())
     }

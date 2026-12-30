@@ -27,7 +27,7 @@ pub struct InitSection {
     pub key: Option<KeySpec>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
     pub url: String,
     pub range: Option<ByteRange>,
@@ -35,7 +35,7 @@ pub struct Segment {
     pub init: Option<InitSection>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MediaPlaylist {
     pub segments: Vec<Segment>,
     /// More segments may follow later.
@@ -193,7 +193,7 @@ pub fn formats(text: &str, base_url: &Url) -> Vec<Format> {
 }
 
 /// The video and audio codec of a `CODECS` list.
-fn parse_codecs(list: Option<&str>) -> (Codec, Codec) {
+pub(crate) fn parse_codecs(list: Option<&str>) -> (Codec, Codec) {
     const VIDEO: &[&str] = &[
         "avc", "hvc", "hev", "dvh", "dva", "vp8", "vp08", "vp9", "vp09", "av01",
     ];

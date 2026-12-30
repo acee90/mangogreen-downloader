@@ -37,9 +37,9 @@ if ! { ./configure \
     --disable-doc --disable-debug --disable-ffplay --disable-ffprobe \
     --disable-avdevice --disable-x86asm --enable-small \
     --enable-protocol=file \
-    --enable-demuxer=mpegts,mov,aac,mp3,ac3,eac3 \
-    --enable-muxer=mp4,ipod,mpegts \
-    --enable-parser=h264,hevc,aac,aac_latm,mpegaudio,ac3 \
+    --enable-demuxer=mpegts,mov,matroska,aac,mp3,ac3,eac3 \
+    --enable-muxer=mp4,ipod,mpegts,webm \
+    --enable-parser=h264,hevc,vp8,vp9,av1,opus,vorbis,aac,aac_latm,mpegaudio,ac3 \
     --enable-decoder=aac,aac_latm,mp3,ac3,eac3 \
     --enable-bsf=aac_adtstoasc,extract_extradata,h264_mp4toannexb,hevc_mp4toannexb \
     "${STATIC[@]+"${STATIC[@]}"}" \

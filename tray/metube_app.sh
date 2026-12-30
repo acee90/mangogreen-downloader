@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-BIN_PATH="${REPO_ROOT}/target/release/metube-rust-engine"
+BIN_PATH="${REPO_ROOT}/target/release/mangogreen-engine"
 TAURI_BIN="${REPO_ROOT}/desktop-tauri/target/release/metube-desktop"
 
 export HOST="${HOST:-127.0.0.1}"

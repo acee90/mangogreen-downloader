@@ -1,4 +1,4 @@
-# metube-extractor
+# mangogreen-extractor
 
 페이지 주소에서 받을 수 있는 영상을 찾습니다. yt-dlp의 사이트별 추출기를 필요한 만큼만 Rust로 옮긴 것입니다.
 
@@ -34,5 +34,5 @@
 ```bash
 git pull
 (cd rust-engine && cargo build --release && ./check-sites.sh)
-pkill metube-rust-eng   # 다음 다운로드 때 새 엔진이 켜집니다
+pkill mangogreen-engi   # 다음 다운로드 때 새 엔진이 켜집니다
 ```

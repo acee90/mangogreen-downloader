@@ -12,12 +12,12 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY rust-engine rust-engine
-RUN cargo build --release --locked -p metube-rust-engine
+RUN cargo build --release --locked -p mangogreen-engine
 
 FROM alpine:3.23
 RUN apk add --no-cache su-exec
 COPY --from=ffmpeg /out/ /usr/local/bin/
-COPY --from=engine /build/target/release/metube-rust-engine /usr/local/bin/
+COPY --from=engine /build/target/release/mangogreen-engine /usr/local/bin/
 COPY rust-engine/docker-entrypoint.sh /usr/local/bin/
 
 ENV HOST=0.0.0.0 \

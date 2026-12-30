@@ -102,7 +102,7 @@ if [[ "$DO_SIGN" == "1" ]]; then
   SIGN_ARGS=()
   # 압축된 vendor/hls.light.min.js가 있어 AMO 심사에 소스가 필요할 수 있습니다.
   VERSION="$(node -p 'require("./manifest.json").version')"
-  SOURCE_ZIP="metube-media-sniffer-${VERSION}-source.zip"
+  SOURCE_ZIP="mangogreen-downloader-${VERSION}-source.zip"
   if [[ -f "$SOURCE_ZIP" ]]; then
     SIGN_ARGS+=(--upload-source-code "$SOURCE_ZIP")
   else

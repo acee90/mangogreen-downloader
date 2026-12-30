@@ -6,7 +6,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN="$HERE/../target/release/metube-rust-engine"
+BIN="$HERE/../target/release/mangogreen-engine"
 LEDGER="$HERE/../crates/extractor/PORTED.toml"
 PORT="${PORT:-18081}"
 API="http://127.0.0.1:$PORT"

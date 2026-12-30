@@ -10,7 +10,7 @@ const {
   applyPreviewHeaders,
   applyPreviewCorsHeaders,
   sanitizeNamePrefix,
-  buildMeTubeAddPayload,
+  buildEngineAddPayload,
   normalizeServerUrl,
   formatBytes,
   formatDuration,
@@ -106,7 +106,7 @@ test('classifyMedia detects direct video and audio streams and filters tiny init
   assert.equal(classifyMedia('https://cdn.example.com/init.mp4', 'video/mp4', '1024', ''), null);
 });
 
-test('classifyMedia rejects segments, non-media, non-http, and MeTube server URLs', () => {
+test('classifyMedia rejects segments, non-media, non-http, and engine URLs', () => {
   assert.equal(classifyMedia('https://cdn.example.com/seg-001.ts', 'video/mp2t', '500000', ''), null);
   assert.equal(classifyMedia('https://cdn.example.com/chunk.m4s', 'video/iso.segment', '500000', ''), null);
   assert.equal(classifyMedia('https://cdn.example.com/chunk', 'video/mp2t', '500000', ''), null);
@@ -202,8 +202,8 @@ test('sanitizeNamePrefix strips unsafe filename and template characters includin
   assert.equal(sanitizeNamePrefix('a'.repeat(120), 40).length, 40);
 });
 
-test('buildMeTubeAddPayload generates valid /add payloads for video, HLS, and audio', () => {
-  const hlsPayload = buildMeTubeAddPayload(
+test('buildEngineAddPayload generates valid /add payloads for video, HLS, and audio', () => {
+  const hlsPayload = buildEngineAddPayload(
     {
       url: 'https://cdn.example.com/master.m3u8',
       kind: 'hls',
@@ -231,7 +231,7 @@ test('buildMeTubeAddPayload generates valid /add payloads for video, HLS, and au
     },
   });
 
-  const audioNoHeadersPayload = buildMeTubeAddPayload(
+  const audioNoHeadersPayload = buildEngineAddPayload(
     {
       url: 'https://cdn.example.com/sound.mp3',
       kind: 'audio',

@@ -1,4 +1,4 @@
-use metube_extractor::ExtractError;
+use mangogreen_extractor::ExtractError;
 use reqwest::StatusCode;
 use std::fmt;
 

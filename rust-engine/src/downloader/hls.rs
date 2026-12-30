@@ -2,7 +2,7 @@
 
 use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 use futures::{StreamExt, TryStreamExt, stream};
-use metube_extractor::hls::{
+use mangogreen_extractor::hls::{
     InitSection, KeySpec, MediaPlaylist, Segment, is_master_playlist, parse_media_playlist,
     select_streams,
 };

@@ -11,7 +11,6 @@ export PORT="${PORT:-8081}"
 export METUBE_URL="${METUBE_URL:-http://${HOST}:${PORT}}"
 export DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads/metube}"
 export STATE_DIR="${STATE_DIR:-$DOWNLOAD_DIR/.metube}"
-export CORS_ALLOWED_ORIGINS="${CORS_ALLOWED_ORIGINS:-*}"
 
 OPEN_GUI=1
 if [[ "${1:-}" == "--no-gui" ]]; then

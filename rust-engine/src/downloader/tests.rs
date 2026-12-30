@@ -14,6 +14,10 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::models::{Config, DownloadEntry};
+use crate::net::Web;
+use metube_extractor::{
+    Codec, Context, ExtractError, Extractor, Format, MediaInfo, Request, page as html,
+};
 
 /// An engine with its own folders and a server that the test defines.
 struct Bench {
@@ -61,7 +65,7 @@ impl Bench {
             .await
             .queue
             .insert(url.clone(), entry);
-        let req = serde_json::from_value(serde_json::json!({ "url": url })).unwrap();
+        let req = request(&url);
         let job = tokio::spawn(run_download_job(self.state.clone(), url, req, rx));
         (job, tx)
     }
@@ -87,6 +91,10 @@ impl Bench {
         assert_eq!(names(&self.root.join("state/tmp")), Vec::<String>::new());
         assert!(self.outputs().iter().all(|n| !n.ends_with(".part")));
     }
+}
+
+fn request(url: &str) -> AddRequest {
+    serde_json::from_value(serde_json::json!({ "url": url })).unwrap()
 }
 
 impl Drop for Bench {
@@ -319,19 +327,218 @@ async fn tracks_are_joined_from_byte_ranges_and_init_sections() {
         .route("/all", get(|| async { "0123456789" }));
     let bench = Bench::new(router).await;
     let url = format!("{}/m.m3u8", bench.base);
-    let progress = Progress {
-        state: &bench.state,
-        url: &url,
-    };
+    let progress = Progress::new(&bench.state, &url);
     let workspace = Workspace::new(&bench.root.join("state"), &bench.root.join("out"));
-    let headers = HeaderMap::new();
-    let playlists = hls::load_playlists(progress, &headers, "best", false)
-        .await
-        .unwrap();
-    let files = hls::download_tracks(progress, &headers, playlists, &workspace)
+    let session = Session::for_stream(
+        bench.state.web.clone(),
+        &request(&url),
+        &url.parse().unwrap(),
+    );
+    let source = hls::Source {
+        url: &url,
+        quality: "best",
+        audio_only: false,
+    };
+    let playlists = hls::load_playlists(&session, source).await.unwrap();
+    let files = hls::download_tracks(progress, &session, playlists, 0, &workspace)
         .await
         .unwrap();
     assert_eq!(files.len(), 2);
     assert_eq!(std::fs::read(&files[0]).unwrap(), b"012345678");
     assert_eq!(std::fs::read(&files[1]).unwrap(), b"0123456789");
+}
+
+/// A website for tests: the page lists its video and sound address by address.
+struct TestSite;
+
+#[async_trait::async_trait]
+impl Extractor for TestSite {
+    fn matches(&self, url: &Url) -> bool {
+        url.path().starts_with("/watch/")
+    }
+
+    async fn extract(
+        &self,
+        ctx: &Context<'_>,
+        url: &Url,
+    ) -> std::result::Result<MediaInfo, ExtractError> {
+        let page = ctx.page(Request::get(url.clone())).await?;
+        let find = |name| html::meta(&page.text, name);
+        Ok(MediaInfo {
+            title: find("title").ok_or_else(|| ExtractError::missing("title"))?,
+            thumbnail: find("image"),
+            formats: vec![Format {
+                url: find("video").ok_or(ExtractError::LoginRequired)?,
+                height: Some(720),
+                headers: vec![("Referer".to_string(), url.to_string())],
+                ..Format::default()
+            }],
+            ..MediaInfo::default()
+        })
+    }
+}
+
+fn find_test_site(url: &Url) -> Option<&'static dyn Extractor> {
+    TestSite.matches(url).then_some(&TestSite)
+}
+
+/// What the servers saw: path, `Cookie` and `Referer`.
+type Seen = Arc<std::sync::Mutex<Vec<(String, Option<String>, Option<String>)>>>;
+
+/// A website whose media lies on another host and whose first address has already expired.
+async fn website() -> (Bench, Seen) {
+    let seen = Seen::default();
+    let log = Arc::clone(&seen);
+    let record = move |uri: axum::http::Uri, headers: &HeaderMap| {
+        let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_string());
+        let entry = (uri.path().to_string(), header("cookie"), header("referer"));
+        log.lock().unwrap().push(entry);
+    };
+    let visits = Arc::new(AtomicUsize::new(0));
+    let page_record = record.clone();
+    let page = move |uri: axum::http::Uri, headers: HeaderMap| {
+        let port = headers["host"]
+            .to_str()
+            .unwrap()
+            .rsplit_once(':')
+            .unwrap()
+            .1;
+        let visit = visits.fetch_add(1, Ordering::Relaxed);
+        let html = format!(
+            "<meta name=title content='서울: 밤'><meta name=image content='https://i.example/1.jpg'>\
+             <meta name=video content='http://localhost:{port}/media/{visit}'>"
+        );
+        page_record(uri, &headers);
+        async move { axum::response::Html(html) }
+    };
+    let expired = record.clone();
+    let router = Router::new()
+        .route("/watch/1", get(page))
+        .route(
+            "/watch/private",
+            get(|| async { axum::response::Html("<meta name=title content=x>") }),
+        )
+        .route(
+            "/media/0",
+            get(move |uri: axum::http::Uri, headers: HeaderMap| {
+                expired(uri, &headers);
+                async { StatusCode::FORBIDDEN }
+            }),
+        )
+        .route(
+            "/media/1",
+            get(move |uri: axum::http::Uri, headers: HeaderMap| {
+                record(uri, &headers);
+                async { media() }
+            }),
+        );
+    let mut bench = Bench::new(router).await;
+    bench.state.find_site = find_test_site;
+    (bench, seen)
+}
+
+#[tokio::test]
+async fn a_page_address_is_extracted_and_downloaded() {
+    let (mut bench, seen) = website().await;
+    bench.state.public_web = Web::unrestricted();
+    let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let engine_url = format!("http://{}", engine.local_addr().unwrap());
+    let router = crate::server::build_router(bench.state.clone());
+    tokio::spawn(async move { axum::serve(engine, router).await });
+
+    let page = format!("{}/watch/1", bench.base);
+    let request = |origin: &str| {
+        reqwest::Client::new()
+            .post(format!("{engine_url}/add"))
+            .header("origin", origin.to_string())
+            .json(&serde_json::json!({
+                "url": page,
+                "ytdl_options_overrides": { "http_headers": { "Cookie": "sid=secret" } },
+            }))
+            .send()
+    };
+    let refused = request("https://evil.example").await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(bench.state.store.read().await.queue.is_empty());
+
+    assert!(request(&engine_url).await.unwrap().status().is_success());
+    let done = bench.root.join("state/rust_history.json");
+    until("the history", || done.exists()).await;
+    let history = std::fs::read_to_string(done).unwrap();
+    assert!(!history.contains("secret") && !history.contains("/media/"));
+    let entry = bench.state.store.read().await.done[&page].clone();
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    assert_eq!(entry.title, "서울 밤");
+    assert_eq!(entry.filename.as_deref(), Some("서울 밤.mp4"));
+    assert_eq!(entry.thumbnail.as_deref(), Some("https://i.example/1.jpg"));
+    assert_eq!(
+        std::fs::read(bench.root.join("out/서울 밤.mp4")).unwrap(),
+        media()
+    );
+    bench.assert_no_temporary_files();
+
+    let cookie = Some("sid=secret".to_string());
+    let referer = Some(page);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            ("/watch/1".to_string(), cookie.clone(), None),
+            ("/media/0".to_string(), None, referer.clone()),
+            ("/watch/1".to_string(), cookie, None),
+            ("/media/1".to_string(), None, referer),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn extraction_errors_are_explained() {
+    let (mut bench, seen) = website().await;
+    let error = bench.run("/watch/1").await.error.unwrap();
+    assert!(error.contains("내부망"), "{error}");
+    assert!(seen.lock().unwrap().is_empty());
+
+    bench.state.public_web = Web::unrestricted();
+    let error = bench.run("/watch/private").await.error.unwrap();
+    assert!(error.contains("로그인"), "{error}");
+    let error = bench.run("/watch/gone").await.error.unwrap();
+    assert!(error.contains("찾을 수 없습니다"), "{error}");
+}
+
+#[tokio::test]
+async fn separate_video_and_sound_become_two_files() {
+    let playlist = "#EXTM3U\n#EXTINF:1,\nseg\n#EXT-X-ENDLIST\n";
+    let router = Router::new()
+        .route("/v.mp4", get(|| async { "video" }))
+        .route("/a.m3u8", get(move || async move { playlist }))
+        .route("/seg", get(|| async { "sound" }));
+    let bench = Bench::new(router).await;
+    let format = |name: &str, video, audio| Format {
+        url: format!("{}/{name}", bench.base),
+        protocol: if name.ends_with("m3u8") {
+            metube_extractor::Protocol::Hls
+        } else {
+            metube_extractor::Protocol::Http
+        },
+        video,
+        audio,
+        ..Format::default()
+    };
+    let video = format("v.mp4", Codec::Unknown, Codec::None);
+    let audio = format("a.m3u8", Codec::None, Codec::Unknown);
+    let choice = select::Choice {
+        main: &video,
+        audio: Some(&audio),
+    };
+    let workspace = Workspace::new(&bench.root.join("state"), &bench.root.join("out"));
+    let session = Session::for_stream(
+        bench.state.web.clone(),
+        &request(&bench.base),
+        &bench.base.parse().unwrap(),
+    );
+    let progress = Progress::new(&bench.state, "");
+    let files = site::fetch_tracks(progress, &session, &choice, false, &workspace)
+        .await
+        .unwrap();
+    let files: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+    assert_eq!(files, [b"video", b"sound"]);
 }

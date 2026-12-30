@@ -5,7 +5,7 @@ use reqwest::header::{
     ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, ETAG, HeaderMap, HeaderValue, IF_RANGE,
     LAST_MODIFIED, RANGE,
 };
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Response, StatusCode};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -13,13 +13,14 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use super::error::{DownloadError, Result};
 use super::fetch;
 use super::progress::{Progress, Update, rate};
+use super::session::Session;
 
 /// Opens the URL. Compression is refused because a resumed download counts raw bytes.
-pub async fn open(client: &Client, url: &str, headers: &HeaderMap) -> Result<Response> {
-    let mut headers = headers.clone();
+pub async fn open(session: &Session, url: &str) -> Result<Response> {
+    let mut headers = HeaderMap::new();
     headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
     let resp =
-        fetch::with_retry(|| async { fetch::get(client, url, headers.clone()).await }).await?;
+        fetch::with_retry(|| async { fetch::get(session, url, headers.clone()).await }).await?;
     reject_unsupported(&resp)?;
     Ok(resp)
 }
@@ -32,13 +33,21 @@ pub fn content_type(resp: &Response) -> String {
         .to_ascii_lowercase()
 }
 
+/// Whether the response is a playlist rather than the media itself.
+pub fn is_playlist(resp: &Response) -> bool {
+    let content_type = content_type(resp);
+    content_type.contains("mpegurl") || is_dash(&content_type)
+}
+
+pub fn is_dash(content_type: &str) -> bool {
+    content_type.contains("dash+xml")
+}
+
 /// Refuses responses that would otherwise be saved as a broken "video" file.
 fn reject_unsupported(resp: &Response) -> Result<()> {
     let content_type = content_type(resp);
     if content_type.contains("text/html") || content_type.contains("application/xhtml") {
         Err(DownloadError::WebPage)
-    } else if content_type.contains("dash+xml") {
-        Err(DownloadError::DashUnsupported)
     } else {
         Ok(())
     }
@@ -77,12 +86,12 @@ impl Resume {
 /// Saves the response to `part` and returns the size.
 pub async fn download(
     progress: Progress<'_>,
-    headers: &HeaderMap,
+    session: &Session,
+    url: &str,
     first: Response,
     part: &Path,
 ) -> Result<u64> {
     let write_error = |e| DownloadError::Io("파일 쓰기", e);
-    let client = &progress.state.client;
     let mut file = tokio::fs::File::create(part)
         .await
         .map_err(|e| DownloadError::Io("임시 파일 생성", e))?;
@@ -148,7 +157,7 @@ pub async fn download(
             }
             tokio::time::sleep(fetch::backoff(failures)).await;
 
-            let mut headers = headers.clone();
+            let mut headers = HeaderMap::new();
             headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
             if let Some(r) = resume.as_ref().filter(|_| downloaded > 0) {
                 let range = format!("bytes={downloaded}-");
@@ -160,7 +169,7 @@ pub async fn download(
                     headers.insert(IF_RANGE, validator.clone());
                 }
             }
-            match fetch::get(client, progress.url, headers).await {
+            match fetch::get(session, url, headers).await {
                 Ok(next) => break next,
                 Err(DownloadError::Http(StatusCode::RANGE_NOT_SATISFIABLE)) if downloaded > 0 => {
                     // The file changed. Without an offset the next request starts over.

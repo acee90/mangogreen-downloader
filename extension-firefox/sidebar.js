@@ -780,6 +780,8 @@
         return { text: '다운로드 중', cls: 'downloading' };
       case 'postprocessing':
         return { text: '후처리 중', cls: 'downloading' };
+      case 'extracting':
+        return { text: '페이지 분석 중', cls: 'downloading' };
       case 'preparing':
         return { text: '준비 중', cls: 'downloading' };
       case 'finished':

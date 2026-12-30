@@ -1,6 +1,7 @@
 mod downloader;
 mod models;
 mod native_host;
+mod net;
 mod server;
 
 use models::{AppState, Config};

@@ -35,6 +35,12 @@ impl Request {
         .header("Content-Type", "application/json")
     }
 
+    /// Adds parameters to the address.
+    pub fn query(mut self, pairs: &[(&str, &str)]) -> Self {
+        self.url.query_pairs_mut().extend_pairs(pairs);
+        self
+    }
+
     pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_string(), value.to_string()));
         self

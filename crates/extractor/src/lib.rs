@@ -3,18 +3,22 @@
 //! [`find`] picks the [`Extractor`] for a URL, and the extractor returns a [`MediaInfo`]. All
 //! network access goes through the caller's [`HttpClient`], so tests answer with saved responses.
 //!
-//! To add a site, write one file in `src/sites/` and list it in `src/sites/mod.rs`.
+//! To add a site, write one file in `src/sites/`, list it in `src/sites/mod.rs`, and record in
+//! `PORTED.toml` which yt-dlp file it follows.
 //! `tests/example.rs` shows a complete extractor.
 //!
 //! This crate must not depend on the engine, so that it can move to its own repository later.
 
 mod context;
+pub mod dash;
 mod error;
 pub mod hls;
 mod http;
 mod model;
 pub mod page;
 mod sites;
+#[cfg(test)]
+mod testing;
 
 pub use context::{Context, Page};
 pub use error::{ExtractError, Result};

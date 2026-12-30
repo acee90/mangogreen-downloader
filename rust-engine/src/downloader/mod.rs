@@ -7,6 +7,9 @@ mod hls;
 mod limiter;
 mod mux;
 mod progress;
+mod select;
+mod session;
+mod site;
 #[cfg(test)]
 mod tests;
 mod workspace;
@@ -15,10 +18,11 @@ use std::path::PathBuf;
 use tokio::sync::watch;
 use url::Url;
 
-use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos};
+use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos, url_extension};
 use error::{DownloadError, Result};
 pub use limiter::JobLimiter;
 use progress::Progress;
+use session::Session;
 use workspace::Workspace;
 
 pub async fn run_download_job(
@@ -125,35 +129,90 @@ async fn download(
         .await
         .map_err(|e| DownloadError::Io("다운로드 폴더 생성", e))?;
 
-    let headers = fetch::request_headers(req);
     let audio_only = req.download_type == "audio";
-    let (stem, ext) = derive_base_name_and_ext(url, &req.custom_name_prefix, &req.download_type);
-    let progress = Progress { state, url };
-
+    let progress = Progress::new(state, url);
     let parsed = Url::parse(url).map_err(|e| DownloadError::InvalidUrl(e.to_string()))?;
-    let path = parsed.path().to_ascii_lowercase();
-    if path.ends_with(".mpd") {
-        return Err(DownloadError::DashUnsupported);
+    let media = url_extension(&parsed).filter(|ext| is_media_extension(ext));
+
+    if media.is_none()
+        && let Some(site) = (state.find_site)(&parsed)
+    {
+        let session = Session::for_page(state.public_web.clone(), req, &parsed);
+        let output = site::download(progress, site, &parsed, &session, req, workspace).await?;
+        return publish(workspace, download_dir, &output.stem, &output.ext).await;
     }
+
+    let (stem, ext) = derive_base_name_and_ext(url, &req.custom_name_prefix, &req.download_type);
+    let session = Session::for_stream(state.web.clone(), req, &parsed);
+    let mut kind = media;
     let mut response = None;
-    if !path.ends_with(".m3u8") {
-        let resp = direct::open(&state.client, url, &headers).await?;
-        if !direct::content_type(&resp).contains("mpegurl") {
+    if !matches!(kind.as_deref(), Some("m3u8" | "mpd")) {
+        let resp = direct::open(&session, url).await?;
+        if direct::is_dash(&direct::content_type(&resp)) {
+            kind = Some("mpd".to_string());
+        } else if !direct::is_playlist(&resp) {
             response = Some(resp);
         }
     }
 
-    let (size, ext) = match response {
+    let ext = match response {
         Some(resp) => {
-            let size = direct::download(progress, &headers, resp, workspace.part()).await?;
-            (size, ext.as_str())
+            direct::download(progress, &session, url, resp, workspace.part()).await?;
+            ext
+        }
+        None if kind.as_deref() == Some("mpd") => {
+            let (text, base) = fetch::text(&session, url).await?;
+            let formats = metube_extractor::dash::formats(&text, &base)?;
+            let choice = select::select(&formats, &req.quality, audio_only)
+                .ok_or(DownloadError::NoPlayableStream)?;
+            site::save(progress, &session, &choice, audio_only, workspace).await?
         }
         None => {
-            let size =
-                hls::download(progress, &headers, &req.quality, audio_only, workspace).await?;
-            (size, if audio_only { "m4a" } else { "mp4" })
+            let source = hls::Source {
+                url,
+                quality: &req.quality,
+                audio_only,
+            };
+            hls::download(progress, &session, source, workspace).await?;
+            if audio_only { "m4a" } else { "mp4" }.to_string()
         }
     };
-    let file = workspace.publish(download_dir, &stem, ext).await?;
-    Ok((file, size))
+    publish(workspace, download_dir, &stem, &ext).await
+}
+
+async fn publish(
+    workspace: &Workspace,
+    dir: &std::path::Path,
+    stem: &str,
+    ext: &str,
+) -> Result<(PathBuf, u64)> {
+    let meta = tokio::fs::metadata(workspace.part())
+        .await
+        .map_err(|e| DownloadError::Io("파일 확인", e))?;
+    let file = workspace.publish(dir, stem, ext).await?;
+    Ok((file, meta.len()))
+}
+
+/// Whether the address is a stream or a file itself, so that no website has to be asked.
+fn is_media_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "m3u8"
+            | "mpd"
+            | "mp4"
+            | "webm"
+            | "mkv"
+            | "mov"
+            | "m4v"
+            | "flv"
+            | "ogv"
+            | "ts"
+            | "mp3"
+            | "m4a"
+            | "aac"
+            | "ogg"
+            | "opus"
+            | "flac"
+            | "wav"
+    )
 }

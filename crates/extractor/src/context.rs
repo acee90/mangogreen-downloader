@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::{ExtractError, Format, HttpClient, Request, Response, Result, hls};
+use crate::{ExtractError, Format, HttpClient, Request, Response, Result, dash, hls};
 
 /// What an extractor works with besides the URL.
 pub struct Context<'a> {
@@ -56,5 +56,11 @@ impl<'a> Context<'a> {
             return Err(ExtractError::SiteChanged("not an HLS playlist".to_string()));
         }
         Ok(hls::formats(&page.text, &page.url))
+    }
+
+    /// The streams of a DASH manifest.
+    pub async fn dash_formats(&self, request: Request) -> Result<Vec<Format>> {
+        let page = self.page(request).await?;
+        dash::formats(&page.text, &page.url)
     }
 }

@@ -400,7 +400,7 @@
           <button type="button" class="btn btn-sm preset-dir" data-dir="~/Downloads">~/Downloads</button>
           <button type="button" class="btn btn-sm preset-dir" data-dir="~/Videos">~/Videos</button>
         </div>
-        <p class="hint">새로 시작하는 다운로드부터 즉시 이 폴더에 저장됩니다.</p>
+        <p id="downloadDirHint" class="hint">새로 시작하는 다운로드부터 즉시 이 폴더에 저장됩니다.</p>
       </div>
 
       <div class="field">
@@ -968,8 +968,12 @@
           const version = await (await fetch('/version')).json();
           const canOpen = onThisComputer && version.can_open_folder === true;
           openFolderBtn.classList.toggle('hidden', !canOpen);
-          // These are folders of a home, which a container does not have.
-          document.getElementById('presetRow').classList.toggle('hidden', version.can_open_folder === false);
+          if (version.download_dir_fixed === true) {
+            downloadDirInput.disabled = true;
+            document.getElementById('presetRow').classList.add('hidden');
+            document.getElementById('downloadDirHint').textContent =
+              '컨테이너 안의 폴더입니다. 저장 위치는 Docker 설정(compose.yaml)에서 바꿉니다.';
+          }
           offerFiles = !canOpen;
         } catch {
           // Keep what the address told.

@@ -14,6 +14,8 @@ pub struct Config {
     pub host: String,
     pub port: u16,
     pub download_dir: PathBuf,
+    /// Always use `download_dir`: in a container, only the mounted folder outlives it.
+    pub download_dir_fixed: bool,
     pub state_dir: PathBuf,
     pub cors_allowed_origins: String,
     pub max_concurrent_downloads: usize,
@@ -30,6 +32,9 @@ impl Config {
                 let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
                 PathBuf::from(home).join("Downloads").join("metube")
             });
+
+        let download_dir_fixed =
+            std::env::var("DOWNLOAD_DIR_FIXED").is_ok_and(|v| matches!(v.trim(), "1" | "true"));
 
         let state_dir = std::env::var("STATE_DIR")
             .ok()
@@ -68,6 +73,7 @@ impl Config {
             host,
             port,
             download_dir,
+            download_dir_fixed,
             state_dir,
             cors_allowed_origins,
             max_concurrent_downloads,
@@ -277,7 +283,11 @@ impl AppState {
     }
 
     pub async fn persist_settings(&self) {
-        let snapshot = self.settings.read().await.clone();
+        let mut snapshot = self.settings.read().await.clone();
+        if self.config.download_dir_fixed {
+            // It means nothing to an engine that uses the same settings outside the container.
+            snapshot.download_dir.clear();
+        }
         let _ = save_runtime_settings(&self.config.state_dir, &snapshot);
     }
 }
@@ -299,7 +309,7 @@ pub fn load_runtime_settings(config: &Config) -> RuntimeSettings {
     let Ok(saved) = serde_json::from_str::<RuntimeSettings>(&raw) else {
         return settings;
     };
-    if !saved.download_dir.trim().is_empty() {
+    if !saved.download_dir.trim().is_empty() && !config.download_dir_fixed {
         settings.download_dir = saved.download_dir;
     }
     if (1..=10).contains(&saved.max_concurrent_downloads) {
@@ -446,6 +456,31 @@ pub fn unique_output_path(dir: &Path, stem: &str, ext: &str) -> (PathBuf, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_container_and_the_app_can_share_settings() {
+        let root = std::env::temp_dir().join(format!("metube-settings-{}", std::process::id()));
+        let mut app = Config::from_env();
+        app.state_dir = root.clone();
+        app.download_dir = PathBuf::from("/default");
+        app.download_dir_fixed = false;
+        let mut saved = RuntimeSettings::from_config(&app);
+        saved.download_dir = "/home/me/videos".to_string();
+        saved.max_concurrent_downloads = 5;
+        save_runtime_settings(&root, &saved).unwrap();
+
+        let mut container = app.clone();
+        container.download_dir = PathBuf::from("/downloads");
+        container.download_dir_fixed = true;
+        let state = AppState::new(container);
+        let settings = state.settings.read().await.clone();
+        assert_eq!(settings.download_dir, "/downloads");
+        assert_eq!(settings.max_concurrent_downloads, 5);
+
+        state.persist_settings().await;
+        assert_eq!(load_runtime_settings(&app).download_dir, "/default");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn test_sanitize_and_derive_filename() {

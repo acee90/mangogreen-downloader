@@ -80,6 +80,7 @@ impl HttpClient for Saved {
         Ok(Response {
             status: if body.is_some() { 200 } else { 404 },
             url: request.url,
+            cookies: Vec::new(),
             body: body.unwrap_or(&"").as_bytes().to_vec(),
         })
     }

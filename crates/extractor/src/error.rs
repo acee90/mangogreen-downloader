@@ -3,6 +3,8 @@ use std::fmt;
 /// Why no media was found. The text is for logs; the engine words its own messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtractError {
+    /// The page has no video, or none that can be recognised.
+    NoMedia,
     /// The site is known, but not this kind of page or stream.
     Unsupported(String),
     LoginRequired,
@@ -46,6 +48,7 @@ impl ExtractError {
 impl fmt::Display for ExtractError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NoMedia => f.write_str("no media on the page"),
             Self::Unsupported(what) => write!(f, "not supported: {what}"),
             Self::LoginRequired => f.write_str("login required"),
             Self::AgeRestricted => f.write_str("age confirmation required"),

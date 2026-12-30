@@ -2,7 +2,13 @@
 
 페이지 주소에서 받을 수 있는 영상을 찾습니다. yt-dlp의 사이트별 추출기를 필요한 만큼만 Rust로 옮긴 것입니다.
 
-지원 사이트: 유튜브(일반 영상과 Shorts, 로그인 없이 볼 수 있는 것), Streamable, CHZZK(다시보기와 업로드 영상)
+지원 사이트:
+- 유튜브: 일반 영상과 Shorts 중 로그인 없이 볼 수 있는 것
+- Vimeo: 다른 페이지에 넣을 수 있게 공개된 영상. DRM이 걸린 영상은 받을 수 없습니다.
+- Reddit: 게시물의 영상, 지원 사이트로 연결된 게시물
+- Dailymotion, Streamable, CHZZK(다시보기와 업로드 영상)
+
+그 밖의 페이지에서는 `<video>` 태그, JSON-LD, 플레이어 설정, `og:video`, 위 사이트의 임베드를 찾아 첫 영상을 받습니다.
 
 ## 사이트 추가
 1. `src/sites/`에 파일을 하나 만들고 `src/sites/mod.rs`에 등록합니다. 구조는 `tests/example.rs`를 참고하세요.

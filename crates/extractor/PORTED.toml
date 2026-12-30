@@ -28,3 +28,30 @@ name = "youtube-clients"
 source = "yt_dlp/extractor/youtube/_base.py"
 version = "2026.12.12"
 left_out = ["all clients but visionos and ios_producer"]
+
+[[site]]
+name = "generic"
+source = "yt_dlp/extractor/generic.py"
+version = "2026.12.12"
+left_out = ["embeds of unsupported websites", "RSS, SMIL, XSPF, F4M and ISM", "KVS and Flash players", "more than one video per page"]
+
+[[site]]
+name = "reddit"
+source = "yt_dlp/extractor/reddit.py"
+version = "2026.12.12"
+check = "https://www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/"
+left_out = ["more than one video per post", "links to unsupported websites", "browser impersonation", "subtitles"]
+
+[[site]]
+name = "dailymotion"
+source = "yt_dlp/extractor/dailymotion.py"
+version = "2026.12.12"
+check = "https://www.dailymotion.com/video/x5kesuj"
+left_out = ["playlists, users and search", "passwords", "live broadcasts", "browser impersonation", "subtitles"]
+
+[[site]]
+name = "vimeo"
+source = "yt_dlp/extractor/vimeo.py"
+version = "2026.12.12"
+check = "https://vimeo.com/22439234"
+left_out = ["videos that no other page may embed", "login, passwords and original files", "albums, channels, events and on demand", "browser impersonation", "subtitles"]

@@ -62,7 +62,24 @@ pub struct Response {
     pub status: u16,
     /// Where redirects ended. Relative links refer to this address.
     pub url: Url,
+    /// What the site sets in this response, each as `name=value`.
+    pub cookies: Vec<String>,
     pub body: Vec<u8>,
+}
+
+/// The `Referer` for a request to `to` that comes from the page `from`: other websites only
+/// learn its host, because the rest of an address can be secret.
+pub(crate) fn referer(from: &Url, to: &Url) -> String {
+    let origin = from.origin();
+    if origin != to.origin() {
+        return format!("{}/", origin.ascii_serialization());
+    }
+    let mut from = from.clone();
+    from.set_fragment(None);
+    // These only fail for addresses that cannot have them.
+    let _ = from.set_username("");
+    let _ = from.set_password(None);
+    from.into()
 }
 
 /// Performs requests for extractors. Follows redirects and decompresses the body.
@@ -70,4 +87,18 @@ pub struct Response {
 pub trait HttpClient: Send + Sync {
     /// Any status is a response. An `Err` says why there was none.
     async fn send(&self, request: Request) -> Result<Response, String>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn referers_keep_secrets() {
+        let from = Url::parse("https://me:pw@a.example/x?key=1#token").unwrap();
+        let to = |to: &str| referer(&from, &Url::parse(to).unwrap());
+        assert_eq!(to("https://a.example/v.mp4"), "https://a.example/x?key=1");
+        assert_eq!(to("https://b.example/v.mp4"), "https://a.example/");
+        assert_eq!(to("http://a.example/v.mp4"), "https://a.example/");
+    }
 }

@@ -3,7 +3,7 @@
 use metube_extractor::{Format, HttpClient, Method, Request, Response};
 use reqwest::header::{
     ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, HeaderMap, HeaderName, HeaderValue,
-    RANGE, USER_AGENT,
+    RANGE, SET_COOKIE, USER_AGENT,
 };
 use url::Url;
 
@@ -119,18 +119,38 @@ impl Session {
         extra: HeaderMap,
         body: Vec<u8>,
     ) -> Result<reqwest::Response> {
-        let mut headers = HeaderMap::new();
-        if let Some(login) = self.login.as_ref().filter(|l| l.covers(url)) {
-            headers.extend(login.headers.clone());
-        }
-        headers.extend(self.headers.clone());
+        let mut headers = self.headers.clone();
         headers.extend(extra);
+        if let Some(login) = self.login.as_ref().filter(|l| l.covers(url)) {
+            for (name, value) in &login.headers {
+                // The site's extractor may add cookies of its own.
+                let value = match headers.get(name) {
+                    Some(own) if name == COOKIE => join_cookies(value, own),
+                    Some(_) => continue,
+                    None => value.clone(),
+                };
+                headers.insert(name, value);
+            }
+        }
         let request = self
             .web
             .request(method, url)
             .map_err(|_| DownloadError::InternalAddress)?;
         Ok(request.headers(headers).body(body).send().await?)
     }
+}
+
+/// The `name=value` parts of the `Set-Cookie` headers.
+fn cookies(headers: &HeaderMap) -> Vec<String> {
+    let all = headers.get_all(SET_COOKIE).iter();
+    all.filter_map(|value| Some(value.to_str().ok()?.split(';').next()?.trim().to_string()))
+        .collect()
+}
+
+/// Servers take the first of two cookies with the same name, so the browser's go first.
+fn join_cookies(browser: &HeaderValue, own: &HeaderValue) -> HeaderValue {
+    let joined = [browser.as_bytes(), own.as_bytes()].join(&b"; "[..]);
+    HeaderValue::from_bytes(&joined).expect("two valid values stay valid")
 }
 
 /// Headers from the browser, minus those the engine decides for itself.
@@ -201,7 +221,8 @@ impl HttpClient for Session {
             Ok(Response {
                 status: resp.status().as_u16(),
                 url: resp.url().clone(),
-                body: resp.bytes().await?.to_vec(),
+                cookies: cookies(resp.headers()),
+                body: fetch::document(resp).await?,
             })
         })
         .await;
@@ -209,6 +230,7 @@ impl HttpClient for Session {
             Err(DownloadError::Http(status)) => Ok(Response {
                 status: status.as_u16(),
                 url: request.url,
+                cookies: Vec::new(),
                 body: Vec::new(),
             }),
             other => other.map_err(|e| match e {
@@ -247,5 +269,16 @@ mod tests {
         assert!(!covers("https://video.co.kr/a", "https://other.co.kr/1"));
         assert!(!covers("https://video.com/a", "https://other.com/1"));
         assert!(!covers("http://10.0.0.1/a", "http://10.0.0.2/1"));
+    }
+
+    #[test]
+    fn cookies_are_read_and_joined() {
+        let mut headers = HeaderMap::new();
+        for cookie in ["a=1; Path=/; Secure", "b=2"] {
+            headers.append(SET_COOKIE, HeaderValue::from_static(cookie));
+        }
+        assert_eq!(cookies(&headers), ["a=1", "b=2"]);
+        let value = HeaderValue::from_static;
+        assert_eq!(join_cookies(&value("sid=x"), &value("a=1")), "sid=x; a=1");
     }
 }

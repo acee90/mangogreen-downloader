@@ -870,6 +870,7 @@
         `Status: ${currentEntry.status || 'error'}`,
         `Options: type=${currentEntry.download_type || '-'}, quality=${currentEntry.quality || '-'}, format=${currentEntry.format || '-'}`,
         `Error: ${currentEntry.error || currentEntry.msg || 'unknown error'}`,
+        'Help: docs/ai-agent.md in the MangoGreen Downloader folder',
       ].join('\n');
       try {
         await navigator.clipboard.writeText(report);

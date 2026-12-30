@@ -61,6 +61,14 @@ struct Variant {
     audio_group: Option<String>,
 }
 
+impl Variant {
+    /// The shorter side, so that an upright 720x1280 counts as 720p.
+    fn resolution(&self) -> Option<u32> {
+        let height = self.height?;
+        Some(self.width.map_or(height, |width| width.min(height)))
+    }
+}
+
 /// An audio track (`EXT-X-MEDIA`).
 struct AudioTrack {
     group: String,
@@ -223,18 +231,18 @@ fn select_variant(mut variants: Vec<Variant>, quality: &str) -> Option<Variant> 
     if q == "worst" {
         return variants
             .into_iter()
-            .min_by_key(|v| (v.height.unwrap_or(u32::MAX), v.bandwidth));
+            .min_by_key(|v| (v.resolution().unwrap_or(u32::MAX), v.bandwidth));
     }
     if let Ok(target) = q.parse::<u32>()
-        && variants
-            .iter()
-            .any(|v| v.height.is_some_and(|h| h <= target))
+        && let Some(lowest) = variants.iter().filter_map(Variant::resolution).min()
     {
-        variants.retain(|v| v.height.is_some_and(|h| h <= target));
+        // The lowest one, if all are above the target.
+        let limit = target.max(lowest);
+        variants.retain(|v| v.resolution().is_some_and(|r| r <= limit));
     }
     variants
         .into_iter()
-        .max_by_key(|v| (v.height.unwrap_or(0), v.bandwidth))
+        .max_by_key(|v| (v.resolution().unwrap_or(0), v.bandwidth))
 }
 
 /// The `EXT-X-KEY` in effect: a usable key, or the name of an unsupported method.
@@ -412,6 +420,16 @@ mod tests {
         assert_eq!(main("best"), "https://cdn.example.com/v/1080p/index.m3u8");
         assert_eq!(main("720"), "https://cdn.example.com/v/720p/index.m3u8");
         assert_eq!(main("worst"), "https://cdn.example.com/v/360p/index.m3u8");
+        assert_eq!(main("240"), "https://cdn.example.com/v/360p/index.m3u8");
+
+        let upright = "\
+#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=720x1280
+720p.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1080x1920
+1080p.m3u8
+";
+        let main = select_streams(upright, &base, "720").unwrap().main;
+        assert_eq!(main, "https://cdn.example.com/v/720p.m3u8");
     }
 
     #[test]

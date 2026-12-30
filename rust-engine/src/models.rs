@@ -134,11 +134,31 @@ pub struct DownloadEntry {
     #[serde(default)]
     pub estimated_size: Option<u64>,
     pub filename: Option<String>,
+    /// The folder that the finished file is in. The setting may have changed since.
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
     #[serde(default)]
     pub thumbnail: Option<String>,
     pub msg: Option<String>,
     pub error: Option<String>,
     pub timestamp: u64,
+}
+
+impl DownloadEntry {
+    /// The finished file. Looked for in `current_dir` if the entry is from before `dir` existed,
+    /// or if that folder is gone, such as after it was renamed or mounted elsewhere.
+    pub fn file_path(&self, current_dir: &Path) -> Option<PathBuf> {
+        if self.status != "finished" {
+            return None;
+        }
+        let name = Path::new(self.filename.as_ref()?);
+        // Only a plain name, so that nothing outside the folder is served or deleted.
+        if name.file_name() != Some(name.as_os_str()) {
+            return None;
+        }
+        let dir = self.dir.as_deref().filter(|dir| dir.is_dir());
+        Some(dir.unwrap_or(current_dir).join(name))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

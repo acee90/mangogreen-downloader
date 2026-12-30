@@ -1,0 +1,6 @@
+[package]
+name = "metube-extractor"
+version = "0.1.0"
+edition = "2024"
+description = "Finds downloadable media streams behind web page URLs"
+publish = false

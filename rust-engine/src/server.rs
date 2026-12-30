@@ -43,8 +43,7 @@ fn build_cors_layer(origins_raw: &str) -> CorsLayer {
         .filter(|s| !s.is_empty())
         .collect();
 
-    let base = CorsLayer::new()
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS]);
+    let base = CorsLayer::new().allow_methods([Method::GET, Method::POST, Method::OPTIONS]);
 
     if items.is_empty() || items.iter().any(|o| o == "*") {
         base.allow_origin(Any).allow_headers(Any)
@@ -72,7 +71,7 @@ async fn get_history(State(state): State<AppState>) -> impl IntoResponse {
     queue.sort_by_key(|e| e.timestamp);
 
     let mut done: Vec<DownloadEntry> = guard.done.values().cloned().collect();
-    done.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    done.sort_by_key(|entry| std::cmp::Reverse(entry.timestamp));
 
     Json(HistoryResponse {
         queue,
@@ -81,10 +80,7 @@ async fn get_history(State(state): State<AppState>) -> impl IntoResponse {
     })
 }
 
-async fn post_add(
-    State(state): State<AppState>,
-    Json(req): Json<AddRequest>,
-) -> impl IntoResponse {
+async fn post_add(State(state): State<AppState>, Json(req): Json<AddRequest>) -> impl IntoResponse {
     let url_trimmed = req.url.trim().to_string();
     let parsed = match Url::parse(&url_trimmed) {
         Ok(u) if u.scheme() == "http" || u.scheme() == "https" => u,
@@ -142,7 +138,11 @@ async fn post_add(
         .as_ref()
         .map(|o| o.http_headers.keys().collect())
         .unwrap_or_default();
-    tracing::info!("Queued download: {} (headers: {:?})", url_trimmed, header_keys);
+    tracing::info!(
+        "Queued download: {} (headers: {:?})",
+        url_trimmed,
+        header_keys
+    );
 
     let bg_state = state.clone();
     tokio::spawn(async move {
@@ -172,11 +172,11 @@ async fn post_delete(
             for id in &req.ids {
                 if let Some(entry) = guard.done.remove(id) {
                     removed_done = true;
-                    if req.delete_files {
-                        if let Some(fname) = entry.filename {
-                            let path = download_dir.join(fname);
-                            let _ = tokio::fs::remove_file(path).await;
-                        }
+                    if req.delete_files
+                        && let Some(fname) = entry.filename
+                    {
+                        let path = download_dir.join(fname);
+                        let _ = tokio::fs::remove_file(path).await;
                     }
                 }
             }
@@ -230,7 +230,9 @@ async fn post_settings(
             if !(1..=10).contains(&max_c) {
                 return (
                     StatusCode::BAD_REQUEST,
-                    Json(json!({ "status": "error", "msg": "동시 다운로드 수는 1~10 사이여야 합니다." })),
+                    Json(
+                        json!({ "status": "error", "msg": "동시 다운로드 수는 1~10 사이여야 합니다." }),
+                    ),
                 );
             }
             if guard.max_concurrent_downloads != max_c {
@@ -243,7 +245,9 @@ async fn post_settings(
             if !(1..=32).contains(&hls_c) {
                 return (
                     StatusCode::BAD_REQUEST,
-                    Json(json!({ "status": "error", "msg": "HLS 병렬 스레드 수는 1~32 사이여야 합니다." })),
+                    Json(
+                        json!({ "status": "error", "msg": "HLS 병렬 스레드 수는 1~32 사이여야 합니다." }),
+                    ),
                 );
             }
             guard.hls_concurrency = hls_c;
@@ -253,7 +257,9 @@ async fn post_settings(
             let Some(valid) = normalize_retention_mode(&mode) else {
                 return (
                     StatusCode::BAD_REQUEST,
-                    Json(json!({ "status": "error", "msg": "지원하지 않는 완료 목록 유지 옵션입니다." })),
+                    Json(
+                        json!({ "status": "error", "msg": "지원하지 않는 완료 목록 유지 옵션입니다." }),
+                    ),
                 );
             };
             guard.done_retention_mode = valid.to_string();
@@ -267,7 +273,10 @@ async fn post_settings(
 
     state.persist_settings().await;
     let snapshot = state.settings.read().await.clone();
-    (StatusCode::OK, Json(json!({ "status": "ok", "settings": snapshot })))
+    (
+        StatusCode::OK,
+        Json(json!({ "status": "ok", "settings": snapshot })),
+    )
 }
 
 async fn post_open_folder(State(state): State<AppState>) -> impl IntoResponse {

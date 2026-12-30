@@ -87,8 +87,6 @@ pub struct AddRequest {
     pub quality: String,
     #[serde(default = "default_format")]
     pub format: String,
-    #[serde(default = "default_true")]
-    pub auto_start: bool,
     #[serde(default)]
     pub custom_name_prefix: String,
     #[serde(default)]
@@ -103,9 +101,6 @@ fn default_quality() -> String {
 }
 fn default_format() -> String {
     "any".to_string()
-}
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,10 +172,10 @@ pub fn expand_tilde_path(raw: &str) -> PathBuf {
         if let Ok(home) = std::env::var("HOME") {
             return PathBuf::from(home);
         }
-    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(rest);
-        }
+    } else if let Some(rest) = trimmed.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return PathBuf::from(home).join(rest);
     }
     PathBuf::from(trimmed)
 }
@@ -219,7 +214,9 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: Config) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0")
+            .user_agent(
+                "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0",
+            )
             .http1_title_case_headers()
             .pool_max_idle_per_host(16)
             .build()
@@ -302,7 +299,10 @@ fn load_done_history(state_dir: &Path) -> HashMap<String, DownloadEntry> {
     let Ok(items) = serde_json::from_str::<Vec<DownloadEntry>>(&raw) else {
         return HashMap::new();
     };
-    items.into_iter().map(|item| (item.url.clone(), item)).collect()
+    items
+        .into_iter()
+        .map(|item| (item.url.clone(), item))
+        .collect()
 }
 
 pub fn now_nanos() -> u64 {
@@ -338,7 +338,11 @@ pub fn sanitize_filename_component(raw: &str, max_len: usize) -> String {
         .to_string()
 }
 
-pub fn derive_base_name_and_ext(url_str: &str, prefix: &str, download_type: &str) -> (String, String) {
+pub fn derive_base_name_and_ext(
+    url_str: &str,
+    prefix: &str,
+    download_type: &str,
+) -> (String, String) {
     let parsed = Url::parse(url_str).ok();
     let tail = parsed
         .as_ref()
@@ -420,11 +424,8 @@ mod tests {
         assert_eq!(title, "My Show Ep 1");
         assert_eq!(ext, "mp4");
 
-        let (_audio_title, audio_ext) = derive_base_name_and_ext(
-            "https://cdn.example.com/stream.m3u8",
-            "Track 1",
-            "audio",
-        );
+        let (_audio_title, audio_ext) =
+            derive_base_name_and_ext("https://cdn.example.com/stream.m3u8", "Track 1", "audio");
         assert_eq!(audio_ext, "m4a");
     }
 }

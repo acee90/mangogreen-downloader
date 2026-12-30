@@ -30,7 +30,8 @@ struct Variant {
 }
 
 pub fn is_master_playlist(text: &str) -> bool {
-    text.lines().any(|l| l.trim_start().starts_with("#EXT-X-STREAM-INF"))
+    text.lines()
+        .any(|l| l.trim_start().starts_with("#EXT-X-STREAM-INF"))
 }
 
 pub fn select_variant_url(text: &str, base_url: &Url, quality: &str) -> Option<String> {
@@ -104,10 +105,10 @@ pub fn parse_media_playlist(text: &str, base_url: &Url) -> MediaPlaylist {
         } else if line.starts_with("#EXT-X-KEY:") {
             current_key = parse_key_line(line, base_url);
         } else if line.starts_with("#EXT-X-MAP:") {
-            if let Some(uri) = parse_quoted_attr(line, "URI") {
-                if let Ok(joined) = base_url.join(&uri) {
-                    init_map_url = Some(joined.to_string());
-                }
+            if let Some(uri) = parse_quoted_attr(line, "URI")
+                && let Ok(joined) = base_url.join(&uri)
+            {
+                init_map_url = Some(joined.to_string());
             }
         } else if line.starts_with("#EXTINF:") {
             expecting_seg = true;
@@ -185,7 +186,10 @@ fn parse_key_line(line: &str, base_url: &Url) -> Option<KeySpec> {
     let iv = if let Some(iv_idx) = line.find("IV=") {
         let iv_rest = &line[iv_idx + 3..];
         let iv_raw = iv_rest.split(',').next().unwrap_or("").trim();
-        let hex_str = iv_raw.strip_prefix("0x").or_else(|| iv_raw.strip_prefix("0X")).unwrap_or(iv_raw);
+        let hex_str = iv_raw
+            .strip_prefix("0x")
+            .or_else(|| iv_raw.strip_prefix("0X"))
+            .unwrap_or(iv_raw);
         let padded = format!("{hex_str:0>32}");
         hex::decode(padded)
             .ok()

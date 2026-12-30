@@ -1,5 +1,8 @@
 # Agent Guidelines
 
+This file is for changing the code. To install or use the program for someone, read
+`docs/ai-agent.md` instead: `./mangogreen setup`, then `./mangogreen get <url>`.
+
 The product is **MangoGreen Downloader**, a sibling of MangoGreen Subtitle: the Rust engine with
 its web page, Docker image and Firefox extension. "MeTube" below means the original Python and
 Angular code in `app/` and `ui/`, which will be removed. Keep these old names, because existing

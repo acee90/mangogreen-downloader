@@ -63,6 +63,20 @@ flowchart LR
 
 ## 🚀 빠른 시작
 
+### AI 에이전트에게 맡기기
+Claude Code, Codex, Cursor처럼 터미널을 쓸 수 있는 AI 에이전트에 아래 문장을 붙여 넣으세요. Docker가 있으면 설치부터 확인까지 알아서 합니다.
+
+```text
+https://github.com/acee90/video-downloader 를 ~/mangogreen-downloader 에 클론하고, docs/ai-agent.md 를 읽은 뒤 그대로 설치해 줘. 끝나면 웹 화면 주소와 저장 폴더를 알려 줘.
+```
+
+설치한 뒤에는 "이 영상 1080p로 받아 줘: 주소"처럼 시키면 됩니다. 직접 할 때도 명령은 같습니다.
+
+```bash
+./mangogreen setup                 # 설치와 업데이트. 처음에는 몇 분 걸립니다
+./mangogreen get '<영상 주소>'     # 받고 나서 파일 경로를 출력
+```
+
 ### 1. Rust 다운로드 엔진 빌드
 ```bash
 cd rust-engine

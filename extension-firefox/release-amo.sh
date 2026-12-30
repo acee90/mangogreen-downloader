@@ -12,7 +12,6 @@ IGNORE_PATTERNS=(
   "*.sh"
   "README.md"
   "web-ext-artifacts/**"
-  "desktop/**"
   "__pycache__/**"
 )
 

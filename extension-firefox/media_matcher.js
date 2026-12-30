@@ -66,6 +66,16 @@
     }
   }
 
+  // Login details may leave the browser only over HTTPS or to this computer.
+  function canCarryLogin(serverUrl) {
+    try {
+      const url = new URL(normalizeServerUrl(serverUrl));
+      return url.protocol === 'https:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    } catch {
+      return false;
+    }
+  }
+
   function extractExtension(url) {
     try {
       const parsed = new URL(url);
@@ -220,6 +230,10 @@
       payload.ytdl_options_overrides = {
         http_headers: Object.assign({}, item.headers),
       };
+      if (!canCarryLogin(merged.serverUrl)) {
+        delete payload.ytdl_options_overrides.http_headers.Cookie;
+        delete payload.ytdl_options_overrides.http_headers.Authorization;
+      }
     }
 
     return payload;
@@ -370,6 +384,7 @@
     buildEngineAddPayload,
     normalizeServerUrl,
     isLocalEngine,
+    canCarryLogin,
     formatBytes,
     formatDuration,
     formatSpeed,

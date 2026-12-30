@@ -263,6 +263,7 @@ impl Engine {
                 let (status, detail) = match text(entry, "status") {
                     "finished" => ("완료".to_string(), self.path(entry)),
                     "error" => ("오류".to_string(), text(entry, "error").to_string()),
+                    "paused" => ("일시정지".to_string(), text(entry, "title").to_string()),
                     _ => (
                         format!("{:.0}%", entry["percent"].as_f64().unwrap_or(0.0)),
                         text(entry, "title").to_string(),
@@ -400,6 +401,10 @@ mod tests {
             lines[1],
             format!("완료\t/home/me/영상/a.mp4\t{files}/a.mp4")
         );
+
+        let paused = json!({ "status": "paused", "percent": 40, "title": "a", "url": "u" });
+        let lines = engine.lines(&json!({ "queue": [paused] }));
+        assert_eq!(lines, ["일시정지\ta\tu"]);
 
         let slow = format!("get {files}/slow.mp4 --no-wait");
         assert_eq!(engine.fetch(&request(&slow)).await, Ok(None));

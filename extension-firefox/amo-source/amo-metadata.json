@@ -1,0 +1,23 @@
+{
+  "slug": "mangogreen-downloader",
+  "categories": [
+    "download-management",
+    "photos-music-videos"
+  ],
+  "summary": {
+    "ko": "재생 중인 영상과 음악을 찾아 내 컴퓨터의 MangoGreen Downloader 엔진으로 받습니다. MP4 같은 단일 파일은 엔진 없이 바로 저장할 수 있습니다.",
+    "en-US": "Finds the video or audio playing in a tab and downloads it with the MangoGreen Downloader engine on your computer. Single files such as MP4 can be saved without the engine."
+  },
+  "description": {
+    "ko": "재생 중인 영상과 음악을 사이드바에서 골라 받는 확장입니다.\n\n• 현재 탭의 HLS, DASH, MP4, WebM, 음악 스트림을 찾아 썸네일, 해상도, 재생 시간과 함께 보여줍니다.\n• 'MangoGreen으로 받기'는 내 컴퓨터에서 실행 중인 MangoGreen Downloader 엔진으로 보냅니다. Firefox를 닫아도 계속 받습니다. 엔진은 따로 설치해야 합니다.\n• '직접 받기'는 MP4 같은 단일 파일을 엔진 없이 저장합니다.\n\n보내는 정보: 'MangoGreen으로 받기'를 눌렀을 때만 그 영상의 주소, 페이지 제목, 요청 헤더(로그인 쿠키 포함)를 설정한 엔진 주소로 보냅니다. 기본 주소는 내 컴퓨터(127.0.0.1)입니다. 개발자에게 보내거나 통계를 수집하지 않습니다.\n\nDRM으로 보호된 영상은 받을 수 없습니다. 받을 권리가 있는 영상에만 사용하세요. 화면은 한국어로 제공됩니다.",
+    "en-US": "Pick the video or audio playing in a tab from the sidebar and download it.\n\n• Finds HLS, DASH, MP4, WebM and audio streams in the current tab and shows a thumbnail, resolution and duration.\n• 'MangoGreen으로 받기' sends the stream to the MangoGreen Downloader engine running on your computer, which keeps downloading after Firefox closes. The engine is installed separately.\n• '직접 받기' saves single files such as MP4 without the engine.\n\nWhat is sent: only when you click 'MangoGreen으로 받기', the media address, page title and request headers (including login cookies) go to the engine address in the settings, by default your own computer (127.0.0.1). Nothing is sent to the developer and there are no analytics.\n\nDRM-protected media is not supported. Use it only for media you have the right to download. The interface is in Korean."
+  },
+  "version": {
+    "license": "AGPL-3.0-only",
+    "release_notes": {
+      "ko": "• 이름을 MangoGreen Downloader로 바꿨습니다.\n• 다운로드를 일시정지하고 다시 이어받을 수 있습니다.\n• 실패한 다운로드를 '다시 받기'로 다시 보낼 수 있습니다.\n• Docker로 설치한 엔진에 맞게 안내를 고쳤습니다.\n• 다른 컴퓨터의 엔진에는 https일 때만 로그인 정보를 보냅니다.",
+      "en-US": "• Renamed to MangoGreen Downloader.\n• Downloads can be paused and resumed.\n• Failed downloads can be sent again.\n• Clearer messages for engines installed with Docker.\n• Login details are sent to an engine on another computer only over HTTPS."
+    },
+    "approval_notes": "MangoGreen Downloader finds the video or audio playing in the current tab and, when the user clicks a button, sends its address to the user's own download engine.\n\nHOW TO TEST WITHOUT THE ENGINE\n1. Open the sidebar (Alt+Shift+M) and play a plain MP4 or HLS video on any page.\n2. The stream appears under the first tab, with a thumbnail. \"직접 받기\" (direct download, single files such as MP4) saves it with the Firefox downloads API.\n\nHOW TO TEST WITH THE ENGINE\nThe engine is a separate open source program that runs on the user's computer: TODO_ENGINE_URL\nRun \"docker compose up -d\", check that http://127.0.0.1:8081 opens, then click \"MangoGreen으로 받기\" (download with MangoGreen).\n\nDATA\nNothing is sent until the user clicks \"MangoGreen으로 받기\". Then only the media URL, the page title and the Referer, Origin, User-Agent, Cookie and Authorization headers of that request go to the engine address in the settings (default 127.0.0.1). Cookie and Authorization are omitted for a remote engine without HTTPS. There is no server of ours, no analytics and no remote code.\n\nPERMISSIONS\n- <all_urls>, webRequest: find media responses in any site the user visits and read the request headers the download needs.\n- webRequestBlocking: used only for the sidebar's own preview requests, to load a thumbnail from sites that check Referer.\n- tabs: list media per tab and use the page title as the file name.\n- downloads: \"직접 받기\".\n- nativeMessaging: starts the engine when the optional desktop version is installed (host org.metube.engine). Not needed with Docker.\n\nTHIRD PARTY\nvendor/hls.light.min.js is the unmodified hls.js 1.7.4 release: https://github.com/video-dev/hls.js/tree/v1.7.4 (published file: https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.light.min.js)"
+  }
+}

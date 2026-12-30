@@ -2,8 +2,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::{RwLock, Semaphore, watch};
+use std::time::Duration;
+use tokio::sync::{RwLock, watch};
 use url::Url;
+
+use crate::downloader::JobLimiter;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -206,7 +209,7 @@ pub struct QueueStore {
 pub struct AppState {
     pub config: Config,
     pub client: reqwest::Client,
-    pub semaphore: Arc<RwLock<Arc<Semaphore>>>,
+    pub limiter: JobLimiter,
     pub settings: Arc<RwLock<RuntimeSettings>>,
     pub store: Arc<RwLock<QueueStore>>,
 }
@@ -219,6 +222,9 @@ impl AppState {
             )
             .http1_title_case_headers()
             .pool_max_idle_per_host(16)
+            .connect_timeout(Duration::from_secs(15))
+            // A stalled connection has to fail before it can be retried.
+            .read_timeout(Duration::from_secs(30))
             .build()
             .expect("failed to build reqwest client");
 
@@ -227,7 +233,7 @@ impl AppState {
         let max_concurrent = settings.max_concurrent_downloads;
 
         Self {
-            semaphore: Arc::new(RwLock::new(Arc::new(Semaphore::new(max_concurrent)))),
+            limiter: JobLimiter::new(max_concurrent),
             settings: Arc::new(RwLock::new(settings)),
             config,
             client,

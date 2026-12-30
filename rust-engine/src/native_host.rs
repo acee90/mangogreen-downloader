@@ -18,7 +18,10 @@ const MAX_MESSAGE_BYTES: usize = 4096;
 
 pub fn is_native_host_call(first_arg: Option<&str>) -> bool {
     first_arg.is_some_and(|arg| {
-        arg == "--native-host" || Path::new(arg).file_name().is_some_and(|n| n == MANIFEST_NAME)
+        arg == "--native-host"
+            || Path::new(arg)
+                .file_name()
+                .is_some_and(|n| n == MANIFEST_NAME)
     })
 }
 
@@ -36,7 +39,10 @@ fn read_message(input: &mut impl Read) -> io::Result<Value> {
     input.read_exact(&mut len)?;
     let len = u32::from_ne_bytes(len) as usize;
     if len == 0 || len > MAX_MESSAGE_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid message size"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid message size",
+        ));
     }
     let mut body = vec![0u8; len];
     input.read_exact(&mut body)?;
@@ -103,7 +109,10 @@ impl EngineClient {
             .timeout(Duration::from_secs(1))
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { http, base: format!("http://{host}:{}", config.port) })
+        Ok(Self {
+            http,
+            base: format!("http://{host}:{}", config.port),
+        })
     }
 
     async fn is_alive(&self) -> bool {
@@ -192,7 +201,10 @@ mod tests {
     fn messages_round_trip_and_reject_bad_sizes() {
         let mut buf = Vec::new();
         write_message(&mut buf, &json!({ "action": "start" })).unwrap();
-        assert_eq!(read_message(&mut buf.as_slice()).unwrap()["action"], "start");
+        assert_eq!(
+            read_message(&mut buf.as_slice()).unwrap()["action"],
+            "start"
+        );
 
         assert!(read_message(&mut 0u32.to_ne_bytes().as_slice()).is_err());
         assert!(read_message(&mut u32::MAX.to_ne_bytes().as_slice()).is_err());

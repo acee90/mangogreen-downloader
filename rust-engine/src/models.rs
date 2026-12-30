@@ -219,7 +219,9 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: Config) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0")
+            .user_agent(
+                "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0",
+            )
             .http1_title_case_headers()
             .pool_max_idle_per_host(16)
             .build()
@@ -302,7 +304,10 @@ fn load_done_history(state_dir: &Path) -> HashMap<String, DownloadEntry> {
     let Ok(items) = serde_json::from_str::<Vec<DownloadEntry>>(&raw) else {
         return HashMap::new();
     };
-    items.into_iter().map(|item| (item.url.clone(), item)).collect()
+    items
+        .into_iter()
+        .map(|item| (item.url.clone(), item))
+        .collect()
 }
 
 pub fn now_nanos() -> u64 {
@@ -338,7 +343,11 @@ pub fn sanitize_filename_component(raw: &str, max_len: usize) -> String {
         .to_string()
 }
 
-pub fn derive_base_name_and_ext(url_str: &str, prefix: &str, download_type: &str) -> (String, String) {
+pub fn derive_base_name_and_ext(
+    url_str: &str,
+    prefix: &str,
+    download_type: &str,
+) -> (String, String) {
     let parsed = Url::parse(url_str).ok();
     let tail = parsed
         .as_ref()
@@ -420,11 +429,8 @@ mod tests {
         assert_eq!(title, "My Show Ep 1");
         assert_eq!(ext, "mp4");
 
-        let (_audio_title, audio_ext) = derive_base_name_and_ext(
-            "https://cdn.example.com/stream.m3u8",
-            "Track 1",
-            "audio",
-        );
+        let (_audio_title, audio_ext) =
+            derive_base_name_and_ext("https://cdn.example.com/stream.m3u8", "Track 1", "audio");
         assert_eq!(audio_ext, "m4a");
     }
 }

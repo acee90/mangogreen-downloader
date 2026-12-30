@@ -85,6 +85,7 @@ async fn finish(
                 entry.status = "finished".to_string();
                 entry.percent = Some(100.0);
                 entry.filename = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                entry.dir = path.parent().map(PathBuf::from);
                 entry.size = Some(size);
                 entry.downloaded_bytes = Some(size);
                 entry.estimated_size = Some(size);

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use std::sync::Mutex;
 use url::Url;
 
-use crate::{Context, HttpClient, MediaInfo, Request, Response, Result, find};
+use crate::{Context, Extractor, HttpClient, MediaInfo, Request, Response, Result, find};
 
 /// Answers with the first body whose address the request starts with. The rest are 404s.
 pub struct Saved<'a> {
@@ -24,6 +24,7 @@ impl HttpClient for Saved<'_> {
         Ok(Response {
             status,
             url: request.url,
+            cookies: Vec::new(),
             body: body.as_bytes().to_vec(),
         })
     }
@@ -38,12 +39,20 @@ pub async fn extract_logged(
     address: &str,
     answers: &[(&str, u16, &str)],
 ) -> (Result<MediaInfo>, Vec<Url>) {
+    let site = find(&Url::parse(address).unwrap()).expect("a supported address");
+    extract_with(site, address, answers).await
+}
+
+pub async fn extract_with(
+    site: &dyn Extractor,
+    address: &str,
+    answers: &[(&str, u16, &str)],
+) -> (Result<MediaInfo>, Vec<Url>) {
     let saved = Saved {
         answers,
         requests: Mutex::default(),
     };
     let url = Url::parse(address).unwrap();
-    let site = find(&url).expect("a supported address");
     let result = site.extract(&Context::new(&saved), &url).await;
     (result, saved.requests.into_inner().unwrap())
 }

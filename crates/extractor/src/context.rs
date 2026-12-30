@@ -1,12 +1,20 @@
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::{ExtractError, Format, HttpClient, Request, Response, Result, dash, hls};
+use crate::{
+    ExtractError, Format, HttpClient, MediaInfo, Request, Response, Result, dash, hls, sites,
+};
 
 /// What an extractor works with besides the URL.
 pub struct Context<'a> {
     client: &'a dyn HttpClient,
+    referer: Option<&'a Url>,
+    /// How many pages led to this one.
+    depth: u8,
 }
+
+/// Pages can link to each other in a circle.
+const MAX_DEPTH: u8 = 3;
 
 /// A text document and the address it finally came from.
 #[derive(Debug, Clone)]
@@ -17,7 +25,27 @@ pub struct Page {
 
 impl<'a> Context<'a> {
     pub fn new(client: &'a dyn HttpClient) -> Self {
-        Self { client }
+        Self {
+            client,
+            referer: None,
+            depth: 0,
+        }
+    }
+
+    /// The page that contains the video, if the address was found on another page.
+    pub fn referer(&self) -> Option<&Url> {
+        self.referer
+    }
+
+    /// Extracts a video that the page `from` embeds or links to. Only for supported websites.
+    pub async fn follow(&self, url: &Url, from: &Url) -> Result<MediaInfo> {
+        let site = sites::find(url).filter(|_| self.depth < MAX_DEPTH);
+        let ctx = Context {
+            client: self.client,
+            referer: Some(from),
+            depth: self.depth + 1,
+        };
+        site.ok_or(ExtractError::NoMedia)?.extract(&ctx, url).await
     }
 
     /// Returns the response whatever its status, for sites that explain errors in the body.

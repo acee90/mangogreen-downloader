@@ -8,10 +8,13 @@ use crate::net::InternalAddress;
 #[derive(Debug)]
 pub enum DownloadError {
     InvalidUrl(String),
+    /// A web page in which no video was found.
     WebPage,
     Http(StatusCode),
     /// The connection failed, timed out or broke off.
     Network(String),
+    /// A page or playlist that never ends.
+    TooLarge,
     /// A website pointed to the local network.
     InternalAddress,
     Extract(ExtractError),
@@ -49,6 +52,7 @@ impl From<ExtractError> for DownloadError {
                 StatusCode::from_u16(status).map_or(Self::Extract(e), Self::Http)
             }
             ExtractError::Network(e) => Self::Network(e),
+            ExtractError::NoMedia => Self::WebPage,
             ExtractError::Live => Self::LiveUnsupported,
             ExtractError::Drm => Self::EncryptionUnsupported("DRM".to_string()),
             e => Self::Extract(e),
@@ -78,7 +82,7 @@ impl fmt::Display for DownloadError {
         match self {
             Self::InvalidUrl(e) => write!(f, "잘못된 URL: {e}"),
             Self::WebPage => f.write_str(
-                "영상 파일이 아니라 웹페이지 주소입니다. 브라우저 확장이 감지한 스트림 주소를 사용하세요.",
+                "이 페이지에서 받을 수 있는 영상을 찾지 못했습니다. 브라우저 확장이 감지한 스트림 주소를 사용하세요.",
             ),
             Self::Http(status) => {
                 let hint = match status.as_u16() {
@@ -94,6 +98,7 @@ impl fmt::Display for DownloadError {
                 write!(f, "{hint} (HTTP {})", status.as_u16())
             }
             Self::Network(e) => write!(f, "연결 실패: {e}"),
+            Self::TooLarge => f.write_str("서버의 응답이 너무 큽니다."),
             Self::InternalAddress => {
                 f.write_str("내부망 주소라서 연결하지 않았습니다.")
             }
@@ -121,6 +126,7 @@ impl fmt::Display for DownloadError {
                 // Converted to other errors above.
                 ExtractError::Http(_)
                 | ExtractError::Network(_)
+                | ExtractError::NoMedia
                 | ExtractError::Live
                 | ExtractError::Drm => write!(f, "{e}"),
             },

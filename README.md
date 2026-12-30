@@ -50,7 +50,7 @@ flowchart LR
 | 경로 | 역할 |
 | :--- | :--- |
 | [`rust-engine/`](rust-engine) | 순수 Rust(`axum` + `tokio` + `reqwest`) 기반 HLS/직접 스트림 다운로드 엔진, 내장 웹 GUI (`127.0.0.1:8081`), Firefox Native Messaging 호스트 |
-| [`crates/extractor/`](crates/extractor) | 웹페이지 주소에서 영상 스트림을 찾는 추출기 크레이트 (Streamable, CHZZK) |
+| [`crates/extractor/`](crates/extractor) | 웹페이지 주소에서 영상 스트림을 찾는 추출기 크레이트 (유튜브, Streamable, CHZZK) |
 | [`desktop-tauri/`](desktop-tauri) | 로컬 엔진 수명 주기와 시스템 트레이를 관리하는 Tauri 데스크톱 앱 (`metube-desktop`) |
 | [`extension-firefox/`](extension-firefox) | Firefox 사이드바 미디어 스니퍼 확장(`manifest.json` MV2) 및 AMO 서명/배포 스크립트(`release-amo.sh`) |
 | [`tray/`](tray) | 데스크톱 런처(`tray/metube_app.sh`) |

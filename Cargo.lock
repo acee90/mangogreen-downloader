@@ -759,6 +759,7 @@ dependencies = [
  "futures",
  "mangogreen-extractor",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

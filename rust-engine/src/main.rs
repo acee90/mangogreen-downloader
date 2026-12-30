@@ -1,3 +1,4 @@
+mod auth;
 mod cli;
 mod downloader;
 mod firefox;
@@ -7,6 +8,7 @@ mod net;
 mod server;
 
 use std::io::IsTerminal;
+use std::net::SocketAddr;
 
 use models::{AppState, Config};
 use tracing_subscriber::EnvFilter;
@@ -32,6 +34,13 @@ async fn main() {
         .init();
 
     let config = Config::from_env();
+    if config.password.is_too_short() {
+        tracing::error!(
+            "MANGOGREEN_PASSWORD는 {}자 이상이어야 합니다. 고친 뒤 다시 켜세요.",
+            auth::MIN_PASSWORD_CHARS
+        );
+        std::process::exit(1);
+    }
     if let Err(e) = tokio::fs::create_dir_all(&config.download_dir).await {
         tracing::error!("Failed to create DOWNLOAD_DIR: {e}");
     }
@@ -53,6 +62,8 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .expect("failed to bind address");
+    // The login needs to know the device, to slow down guessing.
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await

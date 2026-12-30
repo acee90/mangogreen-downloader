@@ -176,6 +176,14 @@ body {
   min-width: 0;
 }
 
+.engine-login {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.engine-login label,
 .field label {
   font-size: 11px;
   color: var(--muted-foreground);
@@ -192,6 +200,7 @@ body {
 }
 
 input[type="url"],
+input[type="password"],
 input[type="text"],
 select {
   width: 100%;

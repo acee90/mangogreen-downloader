@@ -4,3 +4,16 @@ version = "0.1.0"
 edition = "2024"
 description = "Finds downloadable media streams behind web page URLs"
 publish = false
+
+[dependencies]
+async-trait = "0.1"
+hex = "0.4"
+html-escape = "0.2"
+# Without the speed-ups, which would add about 300 KB to the engine.
+regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+url = "2.5"
+
+[dev-dependencies]
+tokio = { version = "1.44", features = ["macros", "rt"] }

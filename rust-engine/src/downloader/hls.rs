@@ -1,6 +1,11 @@
 //! Downloads HLS playlists: segments in parallel, then one file per track.
 
+use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 use futures::{StreamExt, TryStreamExt, stream};
+use metube_extractor::hls::{
+    InitSection, KeySpec, MediaPlaylist, Segment, is_master_playlist, parse_media_playlist,
+    select_streams,
+};
 use reqwest::Client;
 use reqwest::header::HeaderMap;
 use std::collections::HashMap;
@@ -14,10 +19,6 @@ use super::error::{DownloadError, Result};
 use super::progress::{Progress, Update, rate};
 use super::workspace::Workspace;
 use super::{fetch, mux};
-use crate::hls::{
-    InitSection, KeySpec, MediaPlaylist, Segment, decrypt_aes128_cbc, is_master_playlist,
-    parse_media_playlist, select_streams,
-};
 
 /// Saves the playlist's stream to the workspace's output file and returns its size.
 pub async fn download(
@@ -291,4 +292,33 @@ async fn concat(head: &[u8], files: &[PathBuf], output: &Path) -> Result<()> {
     };
     copy.await
         .map_err(|e| DownloadError::Io("세그먼트 병합", e))
+}
+
+/// `None` if the key is wrong or the data incomplete.
+fn decrypt_aes128_cbc(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Option<Vec<u8>> {
+    let mut buf = data.to_vec();
+    let decrypted = cbc::Decryptor::<aes::Aes128>::new(key.into(), iv.into())
+        .decrypt_padded_mut::<Pkcs7>(&mut buf)
+        .ok()?;
+    Some(decrypted.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aes::cipher::BlockEncryptMut;
+
+    #[test]
+    fn test_aes128_cbc_roundtrip() {
+        let key = [0x11u8; 16];
+        let iv = [0x22u8; 16];
+        let plain = b"hello hls segment payload 123456";
+        let mut buf = vec![0u8; plain.len() + 16];
+        buf[..plain.len()].copy_from_slice(plain);
+        let enc = cbc::Encryptor::<aes::Aes128>::new((&key).into(), (&iv).into())
+            .encrypt_padded_mut::<Pkcs7>(&mut buf, plain.len())
+            .unwrap();
+        assert_eq!(decrypt_aes128_cbc(enc, &key, &iv).unwrap(), plain);
+        assert_eq!(decrypt_aes128_cbc(&enc[..20], &key, &iv), None);
+    }
 }

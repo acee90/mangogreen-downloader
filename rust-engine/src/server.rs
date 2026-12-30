@@ -1,22 +1,26 @@
-use axum::extract::State;
-use axum::http::{HeaderValue, Method, StatusCode, header};
-use axum::response::{Html, IntoResponse};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
+use std::net::IpAddr;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use url::Url;
 
 use crate::downloader;
 use crate::models::{
-    AddRequest, AppState, DeleteRequest, DownloadEntry, HistoryResponse, UpdateSettingsRequest,
-    derive_base_name_and_ext, expand_tilde_path, normalize_retention_mode, now_nanos,
+    AddRequest, AppState, Config, DeleteRequest, DownloadEntry, HistoryResponse,
+    UpdateSettingsRequest, derive_base_name_and_ext, expand_tilde_path, normalize_retention_mode,
+    now_nanos,
 };
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 
 pub fn build_router(state: AppState) -> Router {
-    let cors = build_cors_layer(&state.config.cors_allowed_origins);
+    let access = Access::new(&state.config);
+    let cors = access.cors_layer();
 
     Router::new()
         .route("/", get(get_index))
@@ -27,6 +31,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/settings", get(get_settings).post(post_settings))
         .route("/open-folder", post(post_open_folder))
         .with_state(state)
+        .layer(middleware::from_fn_with_state(access, refuse_other_sites))
         .layer(cors)
 }
 
@@ -34,26 +39,102 @@ async fn get_index() -> impl IntoResponse {
     Html(INDEX_HTML)
 }
 
-fn build_cors_layer(origins_raw: &str) -> CorsLayer {
-    let items: Vec<String> = origins_raw
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+/// Who may call the engine from a browser.
+#[derive(Clone)]
+struct Access {
+    anyone: bool,
+    origins: Vec<String>,
+    /// The engine only listens on this computer.
+    loopback: bool,
+}
 
-    let base = CorsLayer::new().allow_methods([Method::GET, Method::POST, Method::OPTIONS]);
-
-    if items.is_empty() || items.iter().any(|o| o == "*") {
-        base.allow_origin(Any).allow_headers(Any)
-    } else {
-        let parsed: Vec<HeaderValue> = items
-            .iter()
-            .filter_map(|o| HeaderValue::from_str(o).ok())
+impl Access {
+    fn new(config: &Config) -> Self {
+        let origins: Vec<String> = config
+            .cors_allowed_origins
+            .split(',')
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
             .collect();
-        base.allow_origin(AllowOrigin::list(parsed))
-            .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
-            .allow_credentials(true)
+        Self {
+            anyone: origins.iter().any(|o| o == "*"),
+            origins,
+            loopback: is_loopback(&config.host),
+        }
     }
+
+    /// Browsers name the calling page in `Origin`. Other programs send none and are let in.
+    fn allows(&self, headers: &HeaderMap) -> bool {
+        if self.anyone {
+            return true;
+        }
+        let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
+        let host = text(header::HOST).unwrap_or("");
+        let listed = |authority: &str| self.origins.iter().any(|o| authority_of(o) == authority);
+        // A website can point its own name to 127.0.0.1 and would then look like this engine.
+        if self.loopback && !host.is_empty() && !is_loopback(host_name(host)) && !listed(host) {
+            return false;
+        }
+        match text(header::ORIGIN) {
+            None => true,
+            Some(origin) => {
+                origin.starts_with("moz-extension://")
+                    || origin.starts_with("chrome-extension://")
+                    || self.origins.iter().any(|o| o == origin)
+                    || (origin.starts_with("http") && authority_of(origin) == host)
+            }
+        }
+    }
+
+    fn cors_layer(&self) -> CorsLayer {
+        let base = CorsLayer::new().allow_methods([Method::GET, Method::POST, Method::OPTIONS]);
+        if self.anyone {
+            return base.allow_origin(Any).allow_headers(Any);
+        }
+        let access = self.clone();
+        base.allow_origin(AllowOrigin::predicate(move |_, request| {
+            access.allows(&request.headers)
+        }))
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        .allow_credentials(true)
+    }
+}
+
+fn authority_of(origin: &str) -> &str {
+    origin.split_once("://").map_or(origin, |(_, rest)| rest)
+}
+
+/// Removes the port.
+fn host_name(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// CORS alone only hides the answer: the request itself would still be carried out.
+async fn refuse_other_sites(
+    State(access): State<Access>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if access.allows(request.headers()) {
+        return next.run(request).await;
+    }
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "status": "error",
+            "msg": "허용되지 않은 웹사이트의 요청입니다. 필요하면 CORS_ALLOWED_ORIGINS에 추가하세요."
+        })),
+    )
+        .into_response()
 }
 
 async fn get_version() -> impl IntoResponse {
@@ -118,6 +199,7 @@ async fn post_add(State(state): State<AppState>, Json(req): Json<AddRequest>) ->
         downloaded_bytes: None,
         estimated_size: None,
         filename: Some(format!("{title}.{ext}")),
+        thumbnail: None,
         msg: Some("대기 중".to_string()),
         error: None,
         timestamp: now_nanos(),
@@ -285,5 +367,59 @@ async fn post_open_folder(State(state): State<AppState>) -> impl IntoResponse {
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "status": "error", "msg": format!("폴더 열기 실패: {e}") })),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn allows(origins: &str, listen: &str, host: &str, origin: Option<&str>) -> bool {
+        let mut config = Config::from_env();
+        config.cors_allowed_origins = origins.to_string();
+        config.host = listen.to_string();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, host.parse().unwrap());
+        if let Some(origin) = origin {
+            headers.insert(header::ORIGIN, origin.parse().unwrap());
+        }
+        Access::new(&config).allows(&headers)
+    }
+
+    #[test]
+    fn only_this_computer_and_extensions_may_call_by_default() {
+        let local = |host, origin| allows("", "127.0.0.1", host, origin);
+        assert!(local("127.0.0.1:8081", None));
+        assert!(local("127.0.0.1:8081", Some("http://127.0.0.1:8081")));
+        assert!(local("localhost:8081", Some("http://localhost:8081")));
+        assert!(local("[::1]:8081", None));
+        assert!(local("127.0.0.1:8081", Some("moz-extension://1234")));
+        assert!(!local("127.0.0.1:8081", Some("https://evil.example")));
+        assert!(!local("127.0.0.1:8081", Some("http://127.0.0.1:3000")));
+        assert!(!local("127.0.0.1:8081", Some("null")));
+        // DNS rebinding.
+        assert!(!local(
+            "evil.example:8081",
+            Some("http://evil.example:8081")
+        ));
+        assert!(!local("evil.example:8081", None));
+    }
+
+    #[test]
+    fn more_can_be_allowed() {
+        let list = "https://a.example/, http://b.example";
+        let own = "127.0.0.1:8081";
+        assert!(allows(list, "127.0.0.1", own, Some("https://a.example")));
+        assert!(!allows(list, "127.0.0.1", own, Some("https://c.example")));
+        // Behind a reverse proxy, or on the local network.
+        assert!(allows(list, "127.0.0.1", "a.example", None));
+        assert!(allows("", "0.0.0.0", "nas:8081", Some("http://nas:8081")));
+        assert!(!allows(
+            "",
+            "0.0.0.0",
+            "nas:8081",
+            Some("https://c.example")
+        ));
+        assert!(allows("*", "127.0.0.1", own, Some("https://c.example")));
     }
 }

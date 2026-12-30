@@ -97,7 +97,7 @@ cargo build --release
 | `STATE_DIR` | `$DOWNLOAD_DIR/.metube` | 기록(`rust_history.json`)·설정(`rust_settings.json`)·임시 세그먼트 경로 |
 | `MAX_CONCURRENT_DOWNLOADS` | `3` | 동시 다운로드 작업 수 (`1`~`10`) |
 | `HLS_CONCURRENCY` | `8` | HLS 세그먼트 병렬 다운로드 스레드 수 (`1`~`32`) |
-| `CORS_ALLOWED_ORIGINS` | `*` | 허용할 CORS Origin 목록 |
+| `CORS_ALLOWED_ORIGINS` | (없음) | 엔진을 호출할 수 있는 다른 웹사이트의 Origin 목록(쉼표로 구분). 엔진 화면과 브라우저 확장은 항상 허용되며, `*`는 모든 웹사이트를 허용하므로 권장하지 않음 |
 
 ---
 

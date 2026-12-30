@@ -1,6 +1,6 @@
 //! HTTP requests with one shared retry policy.
 
-use metube_extractor::hls::ByteRange;
+use mangogreen_extractor::hls::ByteRange;
 use reqwest::header::{ACCEPT_ENCODING, HeaderMap, HeaderValue, RANGE};
 use reqwest::{Method, Response, StatusCode};
 use std::time::Duration;

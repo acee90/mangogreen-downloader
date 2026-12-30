@@ -1,7 +1,7 @@
 //! A complete extractor for an invented site, tested with saved responses.
 
 use async_trait::async_trait;
-use metube_extractor::{
+use mangogreen_extractor::{
     Codec, Context, ExtractError, Extractor, Format, HttpClient, MediaInfo, Request, Response,
     Result, page,
 };

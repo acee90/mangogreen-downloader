@@ -1,6 +1,6 @@
 //! Chooses what to download from the formats that a website offers.
 
-use metube_extractor::{Codec, Format, Protocol};
+use mangogreen_extractor::{Codec, Format, Protocol};
 
 /// The formats to download and join.
 #[derive(Debug, PartialEq)]

@@ -1,4 +1,4 @@
-# MeTube Media Sniffer — AMO source submission
+# MangoGreen Downloader — AMO source submission
 
 This archive contains the complete source tree for version 0.5.0 of the Firefox extension submitted to AMO.
 
@@ -19,7 +19,7 @@ The copy in `vendor/hls.light.min.js` is included byte-for-byte as the upstream 
 No build tools or dependency installation are required. Use the files in this archive as-is and create a ZIP with the extension files at the archive root, preserving the `vendor/` directory:
 
 ```sh
-zip -r metube-media-sniffer-0.5.0.zip \
+zip -r mangogreen-downloader-0.5.0.zip \
   manifest.json background.js media_matcher.js sidebar.html sidebar.css sidebar.js icon.svg \
   vendor/hls.light.min.js
 ```
@@ -32,4 +32,4 @@ The only third-party runtime library is HLS.js 1.7.4, supplied unmodified as its
 
 ## Runtime and data flow
 
-The extension detects media requests in the current Firefox tabs. When the user chooses **MeTube로 받기**, it sends the chosen media URL, page title and applicable request headers to the MeTube server configured in the extension settings. The local engine can receive headers such as cookies and authorization values needed for that user-selected download. **직접 받기** uses Firefox's downloads API. The extension does not send browsing or download data to an analytics service.
+The extension detects media requests in the current Firefox tabs. When the user chooses **MangoGreen으로 받기**, it sends the chosen media URL, page title and applicable request headers to the MeTube server configured in the extension settings. The local engine can receive headers such as cookies and authorization values needed for that user-selected download. **직접 받기** uses Firefox's downloads API. The extension does not send browsing or download data to an analytics service.

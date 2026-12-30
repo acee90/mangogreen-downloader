@@ -1,4 +1,4 @@
-use metube_extractor::Extractor;
+use mangogreen_extractor::Extractor;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -285,7 +285,7 @@ impl AppState {
             config,
             web: Web::unrestricted(),
             public_web: Web::public_only(),
-            find_site: metube_extractor::find,
+            find_site: mangogreen_extractor::find,
             firefox_cookies: crate::firefox::cookies_for,
             store: Arc::new(RwLock::new(QueueStore {
                 queue: HashMap::new(),
@@ -487,7 +487,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_container_and_the_app_can_share_settings() {
-        let root = std::env::temp_dir().join(format!("metube-settings-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mangogreen-settings-{}", std::process::id()));
         let mut app = Config::from_env();
         app.state_dir = root.clone();
         app.download_dir = PathBuf::from("/default");
@@ -541,7 +541,7 @@ mod tests {
         ));
         assert!(!may_use_firefox("0.0.0.0", "", ""));
         assert!(!may_use_firefox("127.0.0.1", "*", ""));
-        assert!(!may_use_firefox("127.0.0.1", "https://metube.example", ""));
+        assert!(!may_use_firefox("127.0.0.1", "https://videos.example", ""));
         assert!(may_use_firefox("0.0.0.0", "", "/firefox"));
     }
 }

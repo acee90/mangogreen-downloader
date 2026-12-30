@@ -1,6 +1,6 @@
 //! Downloads from the address of a web page, by way of the website's extractor.
 
-use metube_extractor::{Codec, Context, Extractor, Format, MediaInfo, Protocol};
+use mangogreen_extractor::{Codec, Context, Extractor, Format, MediaInfo, Protocol};
 use reqwest::StatusCode;
 use std::path::{Path, PathBuf};
 use url::Url;

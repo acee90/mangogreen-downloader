@@ -49,6 +49,6 @@ if ! { ./configure \
   exit 1
 fi
 
-install -m 755 ffmpeg "${OUT_DIR}/metube-ffmpeg"
-install -m 644 COPYING.LGPLv2.1 "${OUT_DIR}/metube-ffmpeg.LICENSE"
-echo "✓ ${OUT_DIR}/metube-ffmpeg ($(du -k "${OUT_DIR}/metube-ffmpeg" | cut -f1) KB)"
+install -m 755 ffmpeg "${OUT_DIR}/mangogreen-ffmpeg"
+install -m 644 COPYING.LGPLv2.1 "${OUT_DIR}/mangogreen-ffmpeg.LICENSE"
+echo "✓ ${OUT_DIR}/mangogreen-ffmpeg ($(du -k "${OUT_DIR}/mangogreen-ffmpeg" | cut -f1) KB)"

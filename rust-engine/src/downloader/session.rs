@@ -1,6 +1,6 @@
 //! What the requests of one job have in common.
 
-use metube_extractor::{Format, HttpClient, Method, Request, Response};
+use mangogreen_extractor::{Format, HttpClient, Method, Request, Response};
 use reqwest::header::{
     ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName,
     HeaderValue, LOCATION, RANGE, SET_COOKIE, USER_AGENT,

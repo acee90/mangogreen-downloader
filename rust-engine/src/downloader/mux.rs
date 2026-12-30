@@ -7,10 +7,12 @@ use super::error::{DownloadError, Result};
 
 /// The small ffmpeg shipped beside the engine, if it is there.
 fn bundled_ffmpeg() -> Option<PathBuf> {
-    let path = std::env::current_exe()
-        .ok()?
-        .with_file_name("metube-ffmpeg");
-    path.is_file().then_some(path)
+    let engine = std::env::current_exe().ok()?;
+    // The second name is the old one, from builds made before the rename.
+    ["mangogreen-ffmpeg", "metube-ffmpeg"]
+        .map(|name| engine.with_file_name(name))
+        .into_iter()
+        .find(|path| path.is_file())
 }
 
 /// Writes an MP4. A separate audio file replaces any sound in the video file.

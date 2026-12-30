@@ -165,7 +165,7 @@ fn start_desktop_app() {
 fn find_desktop_app() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let beside = exe.with_file_name("metube-desktop");
-    // <repo>/target/release/metube-rust-engine
+    // <repo>/target/release/mangogreen-engine
     let in_repo = exe
         .ancestors()
         .nth(3)

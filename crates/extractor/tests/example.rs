@@ -66,6 +66,7 @@ impl Extractor for ExampleTv {
             thumbnail: page::meta(&html.text, "og:image"),
             duration: page::json_ld_video(&html.text).and_then(|v| v.duration),
             formats,
+            ..MediaInfo::default()
         })
     }
 }

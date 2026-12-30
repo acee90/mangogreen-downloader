@@ -131,6 +131,7 @@ impl Extractor for Dailymotion {
                 .filter(|d| *d > 0.0)
                 .and_then(|d| Duration::try_from_secs_f64(d).ok()),
             formats,
+            ..MediaInfo::default()
         })
     }
 }

@@ -7,7 +7,7 @@ VERSION="8.1.4"
 SHA256="8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT_DIR="${1:-${SCRIPT_DIR}/target/release}"
+OUT_DIR="${1:-${SCRIPT_DIR}/../target/release}"
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 

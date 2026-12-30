@@ -71,7 +71,7 @@ async fn get_history(State(state): State<AppState>) -> impl IntoResponse {
     queue.sort_by_key(|e| e.timestamp);
 
     let mut done: Vec<DownloadEntry> = guard.done.values().cloned().collect();
-    done.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    done.sort_by_key(|entry| std::cmp::Reverse(entry.timestamp));
 
     Json(HistoryResponse {
         queue,
@@ -172,11 +172,11 @@ async fn post_delete(
             for id in &req.ids {
                 if let Some(entry) = guard.done.remove(id) {
                     removed_done = true;
-                    if req.delete_files {
-                        if let Some(fname) = entry.filename {
-                            let path = download_dir.join(fname);
-                            let _ = tokio::fs::remove_file(path).await;
-                        }
+                    if req.delete_files
+                        && let Some(fname) = entry.filename
+                    {
+                        let path = download_dir.join(fname);
+                        let _ = tokio::fs::remove_file(path).await;
                     }
                 }
             }

@@ -96,7 +96,7 @@ pub async fn run_download_job(
                         .iter()
                         .map(|(k, v)| (k.clone(), v.timestamp))
                         .collect();
-                    items.sort_by(|a, b| b.1.cmp(&a.1));
+                    items.sort_by_key(|item| std::cmp::Reverse(item.1));
                     for (old_key, _) in items.into_iter().skip(20) {
                         guard.done.remove(&old_key);
                     }
@@ -131,6 +131,7 @@ fn build_header_map(req: &AddRequest) -> HeaderMap {
     map
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn update_progress(
     state: &AppState,
     url: &str,
@@ -501,7 +502,7 @@ async fn download_hls_segments_and_mux(
                         .fetch_add(payload.len() as u64, Ordering::Relaxed)
                         + payload.len() as u64;
 
-                    if done == 1 || done % 4 == 0 || done as usize == total_segs {
+                    if done == 1 || done.is_multiple_of(4) || done as usize == total_segs {
                         let elapsed = start.elapsed().as_secs_f64().max(0.001);
                         let speed = total_b as f64 / elapsed;
                         let pct = (done as f64 / total_segs as f64) * 98.0;

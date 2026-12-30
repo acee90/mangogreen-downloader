@@ -1,0 +1,5 @@
+[workspace]
+resolver = "3"
+members = ["rust-engine", "crates/extractor"]
+# Tauri pulls in a large dependency tree and needs system WebKit, so it keeps its own lockfile.
+exclude = ["desktop-tauri"]

@@ -1,12 +1,13 @@
 //! HTTP requests with one shared retry policy.
 
+use metube_extractor::hls::ByteRange;
 use reqwest::header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue, RANGE};
 use reqwest::{Client, Response, StatusCode};
 use std::time::Duration;
 use url::Url;
 
 use super::error::{DownloadError, Result};
-use crate::hls::ByteRange;
+
 use crate::models::AddRequest;
 
 pub const MAX_ATTEMPTS: u32 = 5;

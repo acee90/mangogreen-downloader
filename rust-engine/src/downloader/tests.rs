@@ -14,7 +14,6 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::models::{Config, DownloadEntry};
-use crate::net::Web;
 use mangogreen_extractor::{
     Codec, Context, ExtractError, Extractor, Format, MediaInfo, Request, page as html,
 };
@@ -258,6 +257,17 @@ async fn web_pages_are_not_saved() {
     // The file is gone. Whatever else the server shows instead is not what was asked for.
     assert_eq!(bench.run("/clip.mp4").await.error, web_page);
     assert!(bench.outputs().is_empty());
+}
+
+#[tokio::test]
+async fn only_local_streams_are_free_of_the_guard() {
+    let router = Router::new().route("/clip.mp4", get(|| async { media() }));
+    let mut bench = Bench::new(router).await;
+    assert_eq!(bench.run("/clip.mp4").await.status, "finished");
+    // The guard now takes the server for one on the internet, and local access always fails.
+    bench.state.public_web = Web::unrestricted();
+    bench.state.web = Web::public_only();
+    assert_eq!(bench.run("/clip.mp4").await.status, "finished");
 }
 
 #[tokio::test]

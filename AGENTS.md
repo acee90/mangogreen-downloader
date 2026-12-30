@@ -118,8 +118,9 @@ User input and what websites return (titles, URLs, cookies, playlists) are untru
 existing guards instead of hand-rolling:
 
 - Downloads that start from a web page go through `Web::public_only` in `net.rs`, which refuses the
-  local network. A stream address from the user or the extension uses `Web::unrestricted`, and so
-  do the playlist entries and redirects that it leads to: those are not checked.
+  local network. A stream address from the user or the extension goes through `Web::for_stream`:
+  the stream itself may be local, but one on the internet must not lead into the local network
+  with its playlists and redirects.
 - File names go through `sanitize_filename_component` in `models.rs`, and files reach the save
   folder through `Workspace::publish`.
 - Every API route stays behind the origin, host and login checks in `server.rs`.

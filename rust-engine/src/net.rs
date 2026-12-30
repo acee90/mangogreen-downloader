@@ -30,8 +30,44 @@ pub struct Web {
 }
 
 impl Web {
-    /// For addresses that the user or the browser extension chose. They may be local.
+    /// For servers in the local network, which may use other local addresses.
     pub fn unrestricted() -> Self {
+        Self {
+            client: build(base()),
+            single: build(base().redirect(redirect::Policy::none())),
+            guard: None,
+        }
+    }
+
+    /// For a stream that the user or the browser extension chose. It may be local, but one on
+    /// the internet must not lead into the local network with its playlists and redirects.
+    ///
+    /// `public` and `local` are what `public_only` and `unrestricted` return.
+    pub async fn for_stream(public: &Self, local: &Self, stream: &Url) -> Self {
+        let Some(host) = stream.domain() else {
+            let web = if public.allows(stream) { public } else { local };
+            return web.clone();
+        };
+        Self::for_addresses(public, host, &lookup(host).await)
+    }
+
+    /// Routers often give a local server a public IPv6 address besides its private one, so one
+    /// local address is enough.
+    fn for_addresses(public: &Self, host: &str, addresses: &[SocketAddr]) -> Self {
+        let local = addresses.iter().filter(|a| !is_public(a.ip()));
+        let local: Vec<SocketAddr> = local.copied().collect();
+        if local.is_empty() {
+            public.clone()
+        } else {
+            Self::pinned(host, &local)
+        }
+    }
+
+    /// Without limits, but the name keeps these local addresses. Otherwise its owner could point
+    /// it to the internet for the playlist, which then would be trusted. A proxy would look the
+    /// name up again.
+    fn pinned(host: &str, addresses: &[SocketAddr]) -> Self {
+        let base = || base().resolve_to_addrs(host, addresses).no_proxy();
         Self {
             client: build(base()),
             single: build(base().redirect(redirect::Policy::none())),
@@ -99,6 +135,18 @@ impl Web {
         }
         Ok(self.single.request(method, url.clone()))
     }
+}
+
+/// The addresses of a name. None are left to the request, which a proxy may still answer.
+async fn lookup(host: &str) -> Vec<SocketAddr> {
+    for wait in [500, 1000, 0] {
+        if let Ok(found) = tokio::net::lookup_host((host, 0)).await {
+            return found.collect();
+        }
+        // The network may just be coming back.
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+    }
+    Vec::new()
 }
 
 fn base() -> ClientBuilder {
@@ -261,6 +309,52 @@ mod tests {
         assert!(guard.resolve("localhost".parse().unwrap()).await.is_ok());
         let url = Url::parse("http://LOCALHOST:3128/").unwrap();
         assert!(Web::guarded(guard).request(Method::GET, &url).is_err());
+    }
+
+    #[tokio::test]
+    async fn only_local_streams_may_use_local_addresses() {
+        let guard = Guard { proxies: [].into() };
+        let (public, local) = (Web::guarded(guard), Web::unrestricted());
+        let router = Url::parse("http://192.168.0.1/").unwrap();
+        for (stream, may) in [
+            ("http://8.8.8.8/a.m3u8", false),
+            ("http://unknown.invalid/a.m3u8", false),
+            ("http://192.168.0.2/a.m3u8", true),
+            ("http://[::1]/a.m3u8", true),
+            ("http://localhost/a.m3u8", true),
+        ] {
+            let stream = Url::parse(stream).unwrap();
+            let web = Web::for_stream(&public, &local, &stream).await;
+            assert!(web.allows(&stream), "{stream}");
+            assert_eq!(web.allows(&router), may, "{stream}");
+        }
+        // One name with several addresses.
+        for (addresses, may) in [
+            (["192.168.0.2:0", "[2606:4700::1111]:0"], true),
+            (["8.8.8.8:0", "[2606:4700::1111]:0"], false),
+        ] {
+            let addresses = addresses.map(|a| a.parse().unwrap());
+            let web = Web::for_addresses(&public, "nas.invalid", &addresses);
+            assert_eq!(web.allows(&router), may, "{addresses:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_local_name_keeps_its_address() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new().route("/", axum::routing::get(|| async { "local" }));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        // The name does not exist, so only the pinned address can answer.
+        let web = Web::pinned("nas.invalid", &[SocketAddr::new(address.ip(), 0)]);
+        let url = Url::parse(&format!("http://nas.invalid:{}/", address.port())).unwrap();
+        for request in [
+            web.request(Method::GET, &url),
+            web.single_request(Method::GET, &url),
+        ] {
+            let resp = request.unwrap().send().await.unwrap();
+            assert_eq!(resp.text().await.unwrap(), "local");
+        }
     }
 
     #[tokio::test]

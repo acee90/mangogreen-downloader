@@ -76,3 +76,24 @@ source = "yt_dlp/extractor/soundcloud.py"
 version = "2026.12.12"
 check = "https://soundcloud.com/giovannisarani/mezzo-valzer"
 left_out = ["login and premium quality", "original files", "playlists, users and search", "comments"]
+
+[[site]]
+name = "x"
+source = "yt_dlp/extractor/twitter.py"
+version = "2026.12.12"
+check = "https://x.com/UltimaShadowX/status/1577719286659006464"
+left_out = ["login and adult posts", "more than one video per post", "broadcasts, spaces and events", "videos in cards", "the syndication and legacy interfaces", "subtitles"]
+
+[[site]]
+name = "tiktok"
+source = "yt_dlp/extractor/tiktok.py"
+version = "2026.12.12"
+check = "https://www.tiktok.com/@hankgreen1/video/7047596209028074758"
+left_out = ["login", "the app's interface", "the browser check and impersonation", "pictures with music", "live broadcasts, users, sounds, effects, tags and collections", "Douyin", "subtitles"]
+
+[[site]]
+name = "facebook"
+source = "yt_dlp/extractor/facebook.py"
+version = "2026.12.12"
+check = "https://www.facebook.com/cnn/videos/10155529876156509/"
+left_out = ["posts, groups, events and watch parties", "the second request for logged-in users", "ads", "HLS", "files over 500 MB in parts", "browser impersonation", "subtitles"]

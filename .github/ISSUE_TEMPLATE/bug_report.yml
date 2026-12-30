@@ -1,86 +1,33 @@
-name: 🐛 Bug Report
-description: Report a bug or unexpected behavior in MeTube
-title: "[Bug]: "
+name: 버그 신고
+description: 다운로드가 안 되거나 프로그램이 이상하게 동작할 때
 labels: ["bug"]
-assignees: []
 
 body:
-  - type: checkboxes
-    id: prerequisites
-    attributes:
-      label: Prerequisites
-      description: Please confirm before submitting
-      options:
-        - label: I have searched existing issues and discussions to ensure this bug hasn't been reported before
-          required: true
-        - label: If the download itself fails, I have tested the same URL and options with yt-dlp directly (see the note below) — or this bug is not download-related
-          required: true
-
   - type: markdown
     attributes:
       value: |
-        ## Important Notes
-        - **MeTube is only a UI for [yt-dlp](https://github.com/yt-dlp/yt-dlp)** — issues with authentication, postprocessing, site support, or other download functionality should be reported to the [yt-dlp repository](https://github.com/yt-dlp/yt-dlp/issues)
-        - To test with yt-dlp directly: `docker exec -ti metube sh`, then `cd /downloads` and run `yt-dlp` with your URL and options
-        - If yt-dlp works directly but MeTube doesn't, then it's a MeTube issue — report it here
+        먼저 `git pull && ./mangogreen setup`으로 업데이트해도 같은지 확인해 주세요.
+        재생목록, 자막, 라이브 방송과 DRM으로 보호된 영상은 지원하지 않습니다.
 
   - type: textarea
-    id: bug-description
+    id: what
     attributes:
-      label: Bug Description
-      description: Describe the bug, what you expected to happen, and what actually happened
-      placeholder: |
-        What happened?
-        What did you expect to happen?
-        Steps to reproduce:
-        1. Go to '...'
-        2. Click on '....'
-        3. See error
+      label: 무슨 일이 있었나요?
+      description: 한 일, 기대한 결과, 실제 결과를 적어 주세요. 영상 문제라면 주소도 적어 주세요.
     validations:
       required: true
 
   - type: textarea
-    id: ytdl-test-results
+    id: log
     attributes:
-      label: yt-dlp Direct Test Results
-      description: >-
-        If the download itself fails: paste the exact yt-dlp command you ran AND its output —
-        download-failure reports without this will be closed as needs-info.
-        If this is a UI or app bug that doesn't involve a failing download, just write "UI bug".
-      placeholder: |
-        Command used: yt-dlp [your-command-here]
-        Result: [paste the output here]
-    validations:
-      required: true
+      label: 오류 내용
+      description: 웹 화면의 "에러 로그 복사"로 복사한 내용이나 화면에 나온 문구. 비밀번호와 쿠키는 지워 주세요.
 
   - type: textarea
-    id: environment-and-config
+    id: doctor
     attributes:
-      label: Environment & Configuration
-      description: Your setup details and MeTube configuration
-      placeholder: |
-        Environment:
-        - MeTube version: [e.g., latest, specific version]
-        - Docker image: [e.g., ghcr.io/alexta69/metube:latest]
-        - Operating System: [e.g., Ubuntu 20.04, Windows 10, macOS 12]
-
-        Configuration:
-        ```yaml
-        # Your docker-compose.yml or environment variables
-        ```
-
-        Logs:
-        ```bash
-        docker logs metube
-        ```
+      label: 진단 결과
+      description: "`./mangogreen doctor`의 출력"
+      render: text
     validations:
       required: true
-
-  - type: textarea
-    id: additional-context
-    attributes:
-      label: Additional Context
-      description: Any other information that might be helpful
-      placeholder: Screenshots, error messages, or other relevant information
-    validations:
-      required: false

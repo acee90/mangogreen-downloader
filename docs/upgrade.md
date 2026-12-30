@@ -12,3 +12,8 @@ rm -f ~/.local/share/applications/metube.desktop ~/.mozilla/native-messaging-hos
 
 ## 이름을 바꾸기 전에 설치했다면
 이름을 바꾸기 전에 `~/Downloads/metube`에 받았다면 한 번은 `./mangogreen setup`으로 업데이트하세요. 폴더 이름을 `~/Downloads/mangogreen`으로 바꿔 파일과 기록을 이어 쓰고, 이전 컨테이너(`metube-engine`)도 정리합니다. Docker 없이 쓴다면 엔진을 끄고 `mv ~/Downloads/metube ~/Downloads/mangogreen`을 실행한 뒤, 웹 화면 설정의 저장 폴더를 확인하세요. `.env`의 `METUBE_*` 값은 계속 쓸 수 있습니다.
+
+## 파이썬 MeTube를 쓰고 있었다면
+파이썬 서버와 그 웹 화면은 없어졌습니다. 채널 구독, 재생목록, 자막, 코덱 선택, 쿠키 파일 업로드는 MangoGreen Downloader에 없습니다. 필요하면 원본 [MeTube](https://github.com/alexta69/metube)를 쓰세요.
+
+받은 파일은 그대로 남습니다. 저장소에 남은 `app/`, `ui/`, `.venv/` 폴더는 지워도 됩니다.

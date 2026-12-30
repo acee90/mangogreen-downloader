@@ -1,30 +1,11 @@
-# Security Policy
+# 보안 정책
 
-## Reporting a vulnerability
+## 취약점 신고
+비밀번호, 쿠키, 파일이 노출될 수 있는 문제는 공개 이슈에 자세히 적지 말고 저장소 관리자에게 비공개로 알려 주세요. 재현 방법과 사용한 커밋(`git log -1 --format=%h`)을 함께 보내 주세요.
 
-Please report vulnerabilities privately via
-[GitHub private vulnerability reporting](https://github.com/alexta69/metube/security/advisories/new)
-(Security tab → "Report a vulnerability"). Do **not** open a public issue for
-security problems.
+## 지원하는 버전
+최신 `master`만 지원합니다. 신고하기 전에 `git pull && ./mangogreen setup`으로 업데이트해 확인하세요.
 
-You can expect an initial response within a few days. Please include a
-reproduction and the MeTube release version (visible in the UI footer).
-
-## Supported versions
-
-MeTube is continuously released; only the **latest release** is supported.
-Update to the current Docker image before reporting.
-
-## Scope notes
-
-MeTube ships **without authentication by design** — it is intended to run on a
-trusted network or behind an authenticating reverse proxy (see the
-[wiki](https://github.com/alexta69/metube/wiki/Reverse-proxy-configurations)).
-Reports that reduce to "the UI is reachable without a login" are expected
-behavior, not vulnerabilities.
-
-## CVEs
-
-Fixed vulnerabilities are published as GitHub security advisories, which
-credit the reporter and name the fixed release. MeTube does not request CVE
-IDs.
+## 알려진 범위
+- 기본 설정에서는 이 컴퓨터에서만 접속할 수 있고 비밀번호가 없습니다. `MANGOGREEN_BIND`를 바꿔 열 때는 `MANGOGREEN_PASSWORD`를 함께 정해야 합니다.
+- 엔진은 http로 동작하므로 비밀번호가 암호화되지 않습니다. 인터넷에 바로 열지 말고 VPN이나 https 리버스 프록시를 쓰세요.

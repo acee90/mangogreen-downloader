@@ -8,6 +8,8 @@ pub struct MediaInfo {
     pub title: String,
     pub thumbnail: Option<String>,
     pub duration: Option<Duration>,
+    /// The page is about music or speech, and no video is missing from the formats.
+    pub sound_only: bool,
     /// Every stream on offer, in no particular order.
     pub formats: Vec<Format>,
 }

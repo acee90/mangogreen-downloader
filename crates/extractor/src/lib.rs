@@ -1,7 +1,8 @@
 //! Finds downloadable media streams behind web page URLs.
 //!
-//! [`find`] picks the [`Extractor`] for a URL, and the extractor returns a [`MediaInfo`]. All
-//! network access goes through the caller's [`HttpClient`], so tests answer with saved responses.
+//! [`find`] picks the [`Extractor`] for a URL, [`ANY_PAGE`] tries its luck with all others, and
+//! the extractor returns a [`MediaInfo`]. All network access goes through the caller's
+//! [`HttpClient`], so tests answer with saved responses.
 //!
 //! To add a site, write one file in `src/sites/`, list it in `src/sites/mod.rs`, and record in
 //! `PORTED.toml` which yt-dlp file it follows.
@@ -24,7 +25,7 @@ pub use context::{Context, Page};
 pub use error::{ExtractError, Result};
 pub use http::{HttpClient, Method, Request, Response};
 pub use model::{Codec, Format, MediaInfo, Protocol};
-pub use sites::find;
+pub use sites::{ANY_PAGE, find};
 
 use async_trait::async_trait;
 use url::Url;

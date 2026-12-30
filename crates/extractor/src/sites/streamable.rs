@@ -73,6 +73,7 @@ impl Extractor for Streamable {
             thumbnail: video.thumbnail_url.map(|u| with_scheme(&u).into_owned()),
             duration: number(video.duration).and_then(|d| Duration::try_from_secs_f64(d).ok()),
             formats,
+            ..MediaInfo::default()
         })
     }
 }

@@ -27,20 +27,59 @@ pub fn unescape(text: &str) -> String {
 
 /// The content of a `<meta>` tag, by its `property`, `name` or `itemprop`.
 pub fn meta(html: &str, name: &str) -> Option<String> {
-    static TAG: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?is)<meta\s(?:[^>"']|"[^"]*"|'[^']*')*>"#).expect("valid"));
-    TAG.find_iter(html)
-        .map(|tag| attributes(tag.as_str()))
-        .find(|attrs| {
-            attrs.iter().any(|(key, value)| {
-                ["property", "name", "itemprop"].contains(&key.as_str())
-                    && value.eq_ignore_ascii_case(name)
-            })
-        })?
-        .into_iter()
-        .find(|(key, _)| key == "content")
-        .map(|(_, value)| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    metas(html, name).next()
+}
+
+/// The contents of all `<meta>` tags with this name.
+pub fn metas<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = String> + 'a {
+    tags("meta", html).filter_map(move |tag| {
+        let is_named = ["property", "name", "itemprop"].iter().any(|key| {
+            tag.get(key)
+                .is_some_and(|value| value.eq_ignore_ascii_case(name))
+        });
+        let content = tag.get("content").filter(|_| is_named)?.trim();
+        (!content.is_empty()).then(|| content.to_string())
+    })
+}
+
+/// An opening tag. Attributes without a value are left out.
+pub struct Tag<'a> {
+    /// In lower case.
+    pub name: String,
+    attributes: Vec<(String, String)>,
+    /// Everything behind the tag.
+    pub rest: &'a str,
+}
+
+impl Tag<'_> {
+    pub fn get(&self, name: &str) -> Option<&str> {
+        let mut all = self.attributes.iter();
+        all.find(|(key, _)| key == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// The page's tags with this name, or one of several like `video|audio`.
+pub fn tags<'a>(names: &str, html: &'a str) -> impl Iterator<Item = Tag<'a>> + use<'a> {
+    let pattern = format!(r#"(?is)<(?:{names})(?:[\s/](?:[^>"']|"[^"]*"|'[^']*')*)?>"#);
+    let regex = Regex::new(&pattern).expect("the names are valid");
+    let mut end = 0;
+    std::iter::from_fn(move || {
+        let tag = regex.find_at(html, end)?;
+        end = tag.end();
+        let name = tag.as_str()[1..].split(|c: char| !c.is_ascii_alphanumeric());
+        Some(Tag {
+            name: name.take(1).collect::<String>().to_ascii_lowercase(),
+            attributes: attributes(tag.as_str()),
+            rest: &html[end..],
+        })
+    })
+}
+
+/// The content of the `<title>` tag.
+pub fn title(html: &str) -> Option<String> {
+    let title = unescape(search(r"(?is)<title[^>]*>(.*?)</title>", html)?);
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!title.is_empty()).then_some(title)
 }
 
 fn attributes(tag: &str) -> Vec<(String, String)> {
@@ -76,6 +115,8 @@ pub struct VideoObject {
     pub duration: Option<Duration>,
     /// Address of the media itself.
     pub content_url: Option<String>,
+    /// Address of a player for other pages.
+    pub embed_url: Option<String>,
 }
 
 pub fn json_ld_video(html: &str) -> Option<VideoObject> {
@@ -84,7 +125,11 @@ pub fn json_ld_video(html: &str) -> Option<VideoObject> {
     });
     SCRIPT
         .captures_iter(html)
-        .filter_map(|c| serde_json::from_str::<Value>(c[1].trim()).ok())
+        .filter_map(|c| {
+            // Raw line breaks inside texts are common, though not valid.
+            let json = c[1].replace(|c: char| c.is_ascii_control(), " ");
+            serde_json::from_str::<Value>(json.trim()).ok()
+        })
         .find_map(|value| find_video(&value).map(video_object))
 }
 
@@ -120,6 +165,7 @@ fn video_object(value: &Value) -> VideoObject {
         thumbnail: text(&value["thumbnailUrl"]).or_else(|| text(&value["thumbnail"])),
         duration: text(&value["duration"]).and_then(|d| parse_duration(&d)),
         content_url: text(&value["contentUrl"]),
+        embed_url: text(&value["embedUrl"]),
     }
 }
 
@@ -182,6 +228,17 @@ mod tests {
     }
 
     #[test]
+    fn tags_and_title() {
+        let html = "<TITLE>\n A &amp;\n B </TITLE><video src='a>b' controls><source src=c></video><br><video>";
+        assert_eq!(title(html).as_deref(), Some("A & B"));
+        let found: Vec<_> = tags("video|source", html).collect();
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].get("src"), Some("a>b"));
+        assert_eq!(found[1].rest, "</video><br><video>");
+        assert_eq!(found[1].get("type"), None);
+    }
+
+    #[test]
     fn json_after_stops_at_the_end_of_the_value() {
         let html = r#"<script>window.data = {"a": "};", "b": [1]}; other({})</script>"#;
         let value: Value = json_after(r"window\.data\s*=", html).unwrap();
@@ -196,7 +253,8 @@ mod tests {
         let html = r#"
             <script type="application/ld+json">{broken</script>
             <script type="application/ld+json">{"@graph": [{"@type": "WebPage"}, {
-              "@type": ["VideoObject"], "name": "Q&amp;A", "duration": "PT1M5S",
+              "@type": ["VideoObject"], "name": "Q&amp;A", "description": "a
+b", "duration": "PT1M5S",
               "thumbnailUrl": ["https://e.com/1.jpg"], "contentUrl": "https://e.com/v.mp4"
             }]}</script>"#;
         assert_eq!(
@@ -206,6 +264,7 @@ mod tests {
                 thumbnail: Some("https://e.com/1.jpg".into()),
                 duration: Some(Duration::from_secs(65)),
                 content_url: Some("https://e.com/v.mp4".into()),
+                embed_url: None,
             })
         );
     }

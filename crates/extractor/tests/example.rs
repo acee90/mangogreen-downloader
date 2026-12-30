@@ -66,6 +66,7 @@ impl Extractor for ExampleTv {
             thumbnail: page::meta(&html.text, "og:image"),
             duration: page::json_ld_video(&html.text).and_then(|v| v.duration),
             formats,
+            ..MediaInfo::default()
         })
     }
 }
@@ -80,6 +81,7 @@ impl HttpClient for Saved {
         Ok(Response {
             status: if body.is_some() { 200 } else { 404 },
             url: request.url,
+            cookies: Vec::new(),
             body: body.unwrap_or(&"").as_bytes().to_vec(),
         })
     }

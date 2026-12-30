@@ -38,10 +38,10 @@ if ! { ./configure \
     --disable-avdevice --disable-x86asm --enable-small \
     --enable-protocol=file \
     --enable-demuxer=mpegts,mov,aac,mp3,ac3,eac3 \
-    --enable-muxer=mp4,ipod \
+    --enable-muxer=mp4,ipod,mpegts \
     --enable-parser=h264,hevc,aac,aac_latm,mpegaudio,ac3 \
     --enable-decoder=aac,aac_latm,mp3,ac3,eac3 \
-    --enable-bsf=aac_adtstoasc,extract_extradata \
+    --enable-bsf=aac_adtstoasc,extract_extradata,h264_mp4toannexb,hevc_mp4toannexb \
     "${STATIC[@]+"${STATIC[@]}"}" \
   && make -j"$(getconf _NPROCESSORS_ONLN)" ffmpeg; } >build.log 2>&1; then
   tail -n 30 build.log >&2

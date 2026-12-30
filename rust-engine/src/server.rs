@@ -4,8 +4,6 @@ use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
-use std::sync::Arc;
-use tokio::sync::Semaphore;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use url::Url;
 
@@ -267,8 +265,7 @@ async fn post_settings(
     }
 
     if let Some(new_max) = updated_concurrency {
-        let mut sem_guard = state.semaphore.write().await;
-        *sem_guard = Arc::new(Semaphore::new(new_max));
+        state.limiter.set_max(new_max);
     }
 
     state.persist_settings().await;

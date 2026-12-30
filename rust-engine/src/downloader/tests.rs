@@ -1,0 +1,337 @@
+//! Whole jobs against a local server.
+
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::routing::get;
+use futures::{StreamExt, stream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use tokio::sync::watch;
+
+use super::*;
+use crate::models::{Config, DownloadEntry};
+
+/// An engine with its own folders and a server that the test defines.
+struct Bench {
+    root: PathBuf,
+    state: AppState,
+    base: String,
+}
+
+impl Bench {
+    async fn new(router: Router) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "metube-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        let state = AppState::new(Config {
+            host: String::new(),
+            port: 0,
+            download_dir: root.join("out"),
+            state_dir: root.join("state"),
+            cors_allowed_origins: String::new(),
+            max_concurrent_downloads: 3,
+            hls_concurrency: 4,
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        Self { root, state, base }
+    }
+
+    /// Queues the path like `/add` does and returns the job and its cancel switch.
+    async fn start(&self, path: &str) -> (tokio::task::JoinHandle<()>, watch::Sender<bool>) {
+        let url = format!("{}{path}", self.base);
+        let entry: DownloadEntry = serde_json::from_value(serde_json::json!({
+            "id": url, "title": "", "url": url, "quality": "best", "download_type": "video",
+            "format": "any", "status": "preparing", "timestamp": 0,
+        }))
+        .unwrap();
+        let (tx, rx) = watch::channel(false);
+        self.state
+            .store
+            .write()
+            .await
+            .queue
+            .insert(url.clone(), entry);
+        let req = serde_json::from_value(serde_json::json!({ "url": url })).unwrap();
+        let job = tokio::spawn(run_download_job(self.state.clone(), url, req, rx));
+        (job, tx)
+    }
+
+    async fn run(&self, path: &str) -> DownloadEntry {
+        let (job, _cancel) = self.start(path).await;
+        job.await.unwrap();
+        let store = self.state.store.read().await;
+        store.done[&format!("{}{path}", self.base)].clone()
+    }
+
+    async fn cancel(&self, path: &str, cancel: &watch::Sender<bool>) {
+        let mut store = self.state.store.write().await;
+        cancel.send(true).unwrap();
+        store.queue.remove(&format!("{}{path}", self.base));
+    }
+
+    fn outputs(&self) -> Vec<String> {
+        names(&self.root.join("out"))
+    }
+
+    fn assert_no_temporary_files(&self) {
+        assert_eq!(names(&self.root.join("state/tmp")), Vec::<String>::new());
+        assert!(self.outputs().iter().all(|n| !n.ends_with(".part")));
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn media() -> Vec<u8> {
+    (0..200_000u32).map(|i| (i * 7 % 251) as u8).collect()
+}
+
+/// A body that announces everything but breaks off after `sent` bytes.
+fn broken_body(data: &[u8], sent: usize) -> Response {
+    let part = Bytes::copy_from_slice(&data[..sent]);
+    // The pause lets the data arrive before the connection breaks.
+    let body = stream::iter([Ok(part)]).chain(stream::once(async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Err(std::io::Error::other("cut"))
+    }));
+    Response::builder()
+        .header("content-length", data.len())
+        .header("etag", "\"v1\"")
+        .body(Body::from_stream(body))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_broken_download_resumes_where_it_stopped() {
+    let ranges = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&ranges);
+    let handler = move |headers: HeaderMap| {
+        let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_string());
+        let range = header("range");
+        seen.lock()
+            .unwrap()
+            .push((range.clone(), header("if-range")));
+        let data = media();
+        async move {
+            let Some(range) = range else {
+                return broken_body(&data, 60_000);
+            };
+            let from: usize = range[6..range.len() - 1].parse().unwrap();
+            Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(
+                    "content-range",
+                    format!("bytes {from}-{}/{}", data.len() - 1, data.len()),
+                )
+                .body(Body::from(data[from..].to_vec()))
+                .unwrap()
+        }
+    };
+    let bench = Bench::new(Router::new().route("/clip.mp4", get(handler))).await;
+
+    let entry = bench.run("/clip.mp4").await;
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    assert_eq!(entry.filename.as_deref(), Some("clip.mp4"));
+    assert_eq!(
+        std::fs::read(bench.root.join("out/clip.mp4")).unwrap(),
+        media()
+    );
+    assert_eq!(
+        *ranges.lock().unwrap(),
+        [
+            (None, None),
+            (Some("bytes=60000-".into()), Some("\"v1\"".into()))
+        ]
+    );
+    bench.assert_no_temporary_files();
+}
+
+#[tokio::test]
+async fn a_server_without_ranges_is_read_from_the_start_again() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let handler = move || {
+        let first = calls.fetch_add(1, Ordering::Relaxed) == 0;
+        async move {
+            if first {
+                broken_body(&media(), 60_000)
+            } else {
+                Response::new(Body::from(media()))
+            }
+        }
+    };
+    let bench = Bench::new(Router::new().route("/clip.mp4", get(handler))).await;
+    let entry = bench.run("/clip.mp4").await;
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    assert_eq!(
+        std::fs::read(bench.root.join("out/clip.mp4")).unwrap(),
+        media()
+    );
+}
+
+/// Answers with the given statuses in turn, then with a small file.
+fn flaky(statuses: &'static [u16]) -> (Router, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let handler = move || {
+        let call = counter.fetch_add(1, Ordering::Relaxed);
+        let status = statuses.get(call).copied().unwrap_or(200);
+        async move { (StatusCode::from_u16(status).unwrap(), "data") }
+    };
+    (Router::new().route("/clip.mp4", get(handler)), calls)
+}
+
+#[tokio::test]
+async fn only_temporary_errors_are_retried() {
+    let (router, calls) = flaky(&[503, 429]);
+    let entry = Bench::new(router).await.run("/clip.mp4").await;
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+    let (router, calls) = flaky(&[404]);
+    let entry = Bench::new(router).await.run("/clip.mp4").await;
+    assert_eq!(entry.status, "error");
+    assert!(entry.error.unwrap().contains("HTTP 404"));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn web_pages_are_not_saved() {
+    let page = || async { axum::response::Html("<html></html>") };
+    let bench = Bench::new(Router::new().route("/watch", get(page))).await;
+    let entry = bench.run("/watch").await;
+    assert_eq!(
+        entry.error.as_deref(),
+        Some(DownloadError::WebPage.to_string().as_str())
+    );
+    assert!(bench.outputs().is_empty());
+}
+
+/// Sends some data and then nothing more.
+async fn stalling() -> Response {
+    let head = stream::iter([Ok::<_, std::io::Error>(Bytes::from(media()))]);
+    Response::new(Body::from_stream(head.chain(stream::pending())))
+}
+
+async fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if ready() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test]
+async fn cancelling_removes_temporary_files() {
+    let playlist = "#EXTM3U\n#EXTINF:1,\nfast.ts\n#EXTINF:1,\nslow.ts\n#EXT-X-ENDLIST\n";
+    let router = Router::new()
+        .route("/clip.mp4", get(stalling))
+        .route("/index.m3u8", get(move || async move { playlist }))
+        .route("/fast.ts", get(|| async { "segment" }))
+        .route("/slow.ts", get(stalling));
+    let bench = Bench::new(router).await;
+
+    let (job, cancel) = bench.start("/clip.mp4").await;
+    until("the part file", || !bench.outputs().is_empty()).await;
+    bench.cancel("/clip.mp4", &cancel).await;
+    job.await.unwrap();
+    assert!(bench.outputs().is_empty());
+
+    let (job, cancel) = bench.start("/index.m3u8").await;
+    let tmp = bench.root.join("state/tmp");
+    until("a segment", || {
+        names(&tmp)
+            .iter()
+            .any(|job| !names(&tmp.join(job)).is_empty())
+    })
+    .await;
+    bench.cancel("/index.m3u8", &cancel).await;
+    // Adding the URL again at once must not be undone by the cancelled job.
+    let (again, cancel_again) = bench.start("/index.m3u8").await;
+    job.await.unwrap();
+    assert_eq!(bench.state.store.read().await.queue.len(), 1);
+    bench.cancel("/index.m3u8", &cancel_again).await;
+    again.await.unwrap();
+    bench.assert_no_temporary_files();
+    assert!(bench.state.store.read().await.done.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_segment_removes_temporary_files() {
+    let playlist = "#EXTM3U\n#EXTINF:1,\nfast.ts\n#EXTINF:1,\ngone.ts\n#EXT-X-ENDLIST\n";
+    let router = Router::new()
+        .route("/index.m3u8", get(move || async move { playlist }))
+        .route("/fast.ts", get(|| async { "segment" }));
+    let bench = Bench::new(router).await;
+    let entry = bench.run("/index.m3u8").await;
+    assert!(entry.error.unwrap().contains("HTTP 404"));
+    bench.assert_no_temporary_files();
+}
+
+#[tokio::test]
+async fn unusable_playlists_are_reported() {
+    let live = "#EXTM3U\n#EXTINF:1,\n1.ts\n";
+    let drm = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:1,\n1.ts\n#EXT-X-ENDLIST\n";
+    let router = Router::new()
+        .route("/live.m3u8", get(move || async move { live }))
+        .route("/drm.m3u8", get(move || async move { drm }));
+    let bench = Bench::new(router).await;
+    let error = bench.run("/live.m3u8").await.error;
+    assert_eq!(error, Some(DownloadError::LiveUnsupported.to_string()));
+    let error = bench.run("/drm.m3u8").await.error;
+    assert!(error.unwrap().contains("SAMPLE-AES"));
+}
+
+#[tokio::test]
+async fn tracks_are_joined_from_byte_ranges_and_init_sections() {
+    let master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",DEFAULT=YES,URI=\"a.m3u8\"\n\
+                  #EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"a\"\nv.m3u8\n";
+    let video = "#EXTM3U\n#EXT-X-MAP:URI=\"all\",BYTERANGE=\"2@0\"\n\
+                 #EXTINF:1,\n#EXT-X-BYTERANGE:3@2\nall\n#EXTINF:1,\n#EXT-X-BYTERANGE:4\nall\n\
+                 #EXT-X-ENDLIST\n";
+    let audio = "#EXTM3U\n#EXTINF:1,\nall\n#EXT-X-ENDLIST\n";
+    // `all` ignores Range, as some servers do.
+    let router = Router::new()
+        .route("/m.m3u8", get(move || async move { master }))
+        .route("/v.m3u8", get(move || async move { video }))
+        .route("/a.m3u8", get(move || async move { audio }))
+        .route("/all", get(|| async { "0123456789" }));
+    let bench = Bench::new(router).await;
+    let url = format!("{}/m.m3u8", bench.base);
+    let progress = Progress {
+        state: &bench.state,
+        url: &url,
+    };
+    let workspace = Workspace::new(&bench.root.join("state"), &bench.root.join("out"));
+    let headers = HeaderMap::new();
+    let playlists = hls::load_playlists(progress, &headers, "best", false)
+        .await
+        .unwrap();
+    let files = hls::download_tracks(progress, &headers, playlists, &workspace)
+        .await
+        .unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), b"012345678");
+    assert_eq!(std::fs::read(&files[1]).unwrap(), b"0123456789");
+}

@@ -6,6 +6,8 @@ mod native_host;
 mod net;
 mod server;
 
+use std::io::IsTerminal;
+
 use models::{AppState, Config};
 use tracing_subscriber::EnvFilter;
 
@@ -24,7 +26,10 @@ async fn main() {
     }
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
 
     let config = Config::from_env();
     if let Err(e) = tokio::fs::create_dir_all(&config.download_dir).await {

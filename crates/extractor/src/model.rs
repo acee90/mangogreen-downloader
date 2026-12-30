@@ -22,6 +22,8 @@ pub struct Format {
     pub bitrate: Option<u64>,
     pub video: Codec,
     pub audio: Codec,
+    /// Query parameters that an HLS stream's segments need besides their own.
+    pub segment_query: Vec<(String, String)>,
     /// Headers that the media server requires.
     pub headers: Vec<(String, String)>,
 }

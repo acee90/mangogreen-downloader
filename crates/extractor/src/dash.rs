@@ -165,7 +165,7 @@ fn period_streams(
                     bitrate: rep.attribute("bandwidth").and_then(|v| v.parse().ok()),
                     video,
                     audio,
-                    headers: Vec::new(),
+                    ..Format::default()
                 },
             });
         }

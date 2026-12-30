@@ -1,0 +1,26 @@
+# Which yt-dlp file each extractor follows. `version` is the yt-dlp release that was last
+# compared with ours, and `left_out` says what was not ported on purpose.
+
+[[site]]
+name = "chzzk"
+source = "yt_dlp/extractor/chzzk.py"
+version = "2026.12.12"
+left_out = ["live broadcasts", "subtitles"]
+
+[[site]]
+name = "kakao"
+source = "yt_dlp/extractor/kakao.py"
+version = "2026.12.12"
+left_out = []
+
+[[site]]
+name = "naver"
+source = "yt_dlp/extractor/naver.py"
+version = "2026.12.12"
+left_out = ["live broadcasts", "subtitles"]
+
+[[site]]
+name = "streamable"
+source = "yt_dlp/extractor/streamable.py"
+version = "2026.12.12"
+left_out = []

@@ -258,17 +258,19 @@ impl AppState {
 
     pub async fn persist_settings(&self) {
         let snapshot = self.settings.read().await.clone();
-        let path = self.config.state_dir.join("rust_settings.json");
-        if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
-            let tmp = path.with_extension("json.tmp");
-            if tokio::fs::write(&tmp, json).await.is_ok() {
-                let _ = tokio::fs::rename(&tmp, &path).await;
-            }
-        }
+        let _ = save_runtime_settings(&self.config.state_dir, &snapshot);
     }
 }
 
-fn load_runtime_settings(config: &Config) -> RuntimeSettings {
+pub fn save_runtime_settings(state_dir: &Path, settings: &RuntimeSettings) -> std::io::Result<()> {
+    std::fs::create_dir_all(state_dir)?;
+    let path = state_dir.join("rust_settings.json");
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(settings)?)?;
+    std::fs::rename(&tmp, &path)
+}
+
+pub fn load_runtime_settings(config: &Config) -> RuntimeSettings {
     let mut settings = RuntimeSettings::from_config(config);
     let path = config.state_dir.join("rust_settings.json");
     let Ok(raw) = std::fs::read_to_string(&path) else {

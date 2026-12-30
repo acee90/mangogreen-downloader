@@ -186,7 +186,7 @@ pub fn formats(text: &str, base_url: &Url) -> Vec<Format> {
             bitrate: Some(variant.bandwidth).filter(|b| *b > 0),
             video,
             audio,
-            headers: Vec::new(),
+            ..Format::default()
         });
     }
     formats

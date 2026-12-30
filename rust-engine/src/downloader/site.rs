@@ -1,5 +1,6 @@
 //! Downloads from the address of a web page, by way of the website's extractor.
 
+use metube_extractor::hls::MediaPlaylist;
 use metube_extractor::{Codec, Context, Extractor, Format, MediaInfo, Protocol};
 use reqwest::StatusCode;
 use std::path::{Path, PathBuf};
@@ -183,9 +184,30 @@ async fn fetch(
                 quality: "best",
                 audio_only,
             };
-            let playlists = hls::load_playlists(&session, source).await?;
+            let mut playlists = hls::load_playlists(&session, source).await?;
+            for playlist in &mut playlists {
+                add_query(playlist, &format.segment_query);
+            }
             // The numbers of the two formats' files must not collide.
             hls::download_tracks(progress, &session, playlists, index * 2, workspace).await
+        }
+    }
+}
+
+fn add_query(playlist: &mut MediaPlaylist, query: &[(String, String)]) {
+    if query.is_empty() {
+        return;
+    }
+    let add = |address: &mut String| {
+        if let Ok(mut url) = Url::parse(address) {
+            url.query_pairs_mut().extend_pairs(query);
+            *address = url.into();
+        }
+    };
+    for segment in &mut playlist.segments {
+        add(&mut segment.url);
+        if let Some(init) = &mut segment.init {
+            add(&mut init.url);
         }
     }
 }

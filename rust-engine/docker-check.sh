@@ -20,6 +20,7 @@ PAGE="$(docker exec "$NAME" wget -q -O - http://127.0.0.1:8081/)" || fail "응�
 docker exec "$NAME" mangogreen-ffmpeg -version >/dev/null || fail "ffmpeg이 실행되지 않음"
 [[ "$(docker exec "$NAME" stat -c %u:%g /downloads/.metube)" == "1234:1234" ]] || fail "폴더 소유자가 다름"
 [[ "$(docker exec "$NAME" stat -c %u /proc/1)" == "1234" ]] || fail "root로 실행됨"
+docker exec "$NAME" mangogreen-engine list >/dev/null || fail "명령으로 쓸 수 없음"
 docker stop -t 8 "$NAME" >/dev/null
 [[ "$(docker inspect -f '{{.State.ExitCode}}' "$NAME")" == "0" ]] || fail "정상 종료되지 않음"
 echo "✓ $IMAGE 확인 완료"

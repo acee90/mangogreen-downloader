@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# MangoGreen Downloader를 설치하고 쓰는 명령. 사람과 AI 에이전트가 같이 씁니다.
+# 질문하지 않고, 여러 번 실행해도 안전합니다. 안내: docs/ai-agent.md
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")" && pwd)"
+NAME=mangogreen-downloader
+cd "$ROOT"
+
+usage() {
+  cat <<'TEXT'
+사용법: ./mangogreen <명령>
+  setup               설치하고 켭니다. git pull 뒤에 다시 실행하면 업데이트됩니다.
+  get [옵션] <주소>   영상을 받고 저장된 파일의 경로를 출력합니다. (옵션: ./mangogreen get --help)
+  list                받는 중이거나 받은 영상을 보여 줍니다.
+  stop                끕니다. 받은 파일과 기록은 그대로 둡니다.
+TEXT
+}
+
+fail() {
+  echo "실패: $1" >&2
+  shift
+  for line in "$@"; do echo "  $line" >&2; done
+  exit 1
+}
+
+need_docker() {
+  command -v docker >/dev/null 2>&1 ||
+    fail "Docker가 없습니다." "설치한 뒤 다시 실행하세요: https://docs.docker.com/engine/install/"
+  local error
+  error="$(docker compose version 2>&1)" ||
+    fail "Docker Compose v2를 쓸 수 없습니다." "설치 안내: https://docs.docker.com/compose/install/" \
+      "WSL이면 Docker Desktop을 켜고 설정에서 이 배포판의 WSL 연동을 켜세요." "$error"
+  if ! error="$(docker info 2>&1 >/dev/null)"; then
+    case "$error" in
+      *"permission denied"*)
+        fail "이 사용자는 Docker를 쓸 권한이 없습니다." \
+          "sudo usermod -aG docker \$USER 를 실행하고 다시 로그인하세요. (docker 그룹은 관리자와 같은 권한입니다)" ;;
+      *) fail "Docker가 켜져 있지 않습니다." "Docker를 켠 뒤 다시 실행하세요." "$error" ;;
+    esac
+  fi
+}
+
+# compose.yaml과 .env를 합친 실제 값
+config() {
+  docker compose config | sed -n "s/^ *$1: *//p" | sed -n '1{s/^"\(.*\)"$/\1/;s/^'"'\(.*\)'"'$/\1/;s/\$\$/$/g;p;}'
+}
+
+# 저장 폴더. Docker가 알려 주는 경로는 Docker Desktop에서 실제와 다를 수 있습니다.
+download_dir() {
+  local dir
+  dir="$(config source)"
+  case "$dir" in
+    *\\* | *"''"*) fail "저장 폴더 이름에 쓸 수 없는 글자가 있습니다: $dir" "따옴표, 역슬래시, 이모지가 없는 폴더를 MANGOGREEN_DIR에 적으세요." ;;
+    /*) echo "$dir" ;;
+    *) fail "설정을 읽지 못했습니다." ".env와 compose.yaml을 확인하세요." ;;
+  esac
+}
+
+setup() {
+  need_docker
+  touch .env
+  # 받은 파일이 이 사용자의 것이 되게 합니다. 이미 정한 값은 바꾸지 않습니다.
+  if [[ "$(id -u)" != 0 && "$(id -u):$(id -g)" != 1000:1000 ]] && ! grep -q '^PUID=' .env; then
+    [[ -z "$(tail -c 1 .env)" ]] || echo >>.env
+    printf 'PUID=%s\nPGID=%s\n' "$(id -u)" "$(id -g)" >>.env
+  fi
+
+  local dir port
+  dir="$(download_dir)"
+  port="$(config published)"
+  [[ -n "$port" ]] || fail "설정을 읽지 못했습니다." ".env와 compose.yaml을 확인하세요."
+
+  local owner
+  owner="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$NAME" 2>/dev/null || true)"
+  if [[ -n "$owner" && ! -d "$owner" ]]; then
+    fail "이전에 설치한 폴더가 없어졌습니다: $owner" \
+      "이전 컨테이너를 지우고 다시 실행하세요. 받은 파일은 남습니다: docker rm -f $NAME"
+  elif [[ -n "$owner" && "$owner" -ef "$ROOT" ]]; then
+    # 링크를 거쳐 설치했으면 같은 이름으로 불러야 Docker가 같은 설치로 봅니다.
+    ROOT="$owner"
+    cd "$ROOT"
+  elif [[ -n "$owner" ]]; then
+    fail "다른 폴더에서 이미 설치했습니다: $owner" "그 폴더의 ./mangogreen을 쓰거나, 먼저 그 폴더에서 docker compose down을 실행하세요."
+  fi
+  # 몇 분 걸리는 빌드가 끝난 뒤에야 실패하지 않게 미리 확인합니다.
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null &&
+    [[ -z "$(docker ps -q --filter "publish=$port" --filter "label=com.docker.compose.project.working_dir=$ROOT")" ]]; then
+    fail "$port 포트를 다른 프로그램이 쓰고 있습니다." \
+      ".env에 다른 포트를 적거나(예: MANGOGREEN_PORT=8091) 그 프로그램을 끄세요."
+  fi
+
+  # Docker가 만들면 root 소유가 됩니다.
+  mkdir -p "$dir"
+  echo "빌드하고 켭니다. 처음에는 5~15분 걸립니다. 중간에 끊겨도 다시 실행하면 이어집니다."
+  local up=(docker compose up -d --build --remove-orphans --wait)
+  if [[ -t 2 ]]; then
+    "${up[@]}" || fail "켜지 못했습니다." "기록 보기: docker compose logs --tail 50"
+  else
+    # 에이전트나 스크립트에는 긴 빌드 기록이 방해만 됩니다.
+    local log
+    log="$(mktemp)"
+    if ! "${up[@]}" >"$log" 2>&1; then
+      tail -n 30 "$log" >&2
+      fail "켜지 못했습니다." "빌드 기록: $log" "실행 기록 보기: docker compose logs --tail 50"
+    fi
+    rm -f "$log"
+  fi
+  echo "✓ 설치했습니다."
+  echo "  웹 화면: http://127.0.0.1:$port (비밀번호 없음)"
+  echo "  저장 폴더: $dir"
+  echo "  받아 보기: '$ROOT/mangogreen' get '<주소>'"
+}
+
+engine() {
+  need_docker
+  [[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" == true ]] ||
+    fail "엔진이 꺼져 있습니다." "켜기: '$ROOT/mangogreen' setup"
+  local dir
+  dir="$(download_dir)"
+  exec docker exec -e "MANGOGREEN_HOST_DIR=$dir" "$NAME" mangogreen-engine "$@"
+}
+
+case "${1:-}" in
+  setup) setup ;;
+  get | list) engine "$@" ;;
+  stop) need_docker && docker compose stop ;;
+  "" | help | --help | -h) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

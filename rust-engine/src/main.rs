@@ -1,3 +1,4 @@
+mod cli;
 mod downloader;
 mod firefox;
 mod models;
@@ -16,6 +17,10 @@ async fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = cli::run(&args).await {
+        std::process::exit(code);
     }
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));

@@ -329,7 +329,11 @@ async fn tracks_are_joined_from_byte_ranges_and_init_sections() {
     let url = format!("{}/m.m3u8", bench.base);
     let progress = Progress::new(&bench.state, &url);
     let workspace = Workspace::new(&bench.root.join("state"), &bench.root.join("out"));
-    let session = Session::for_stream(bench.state.web.clone(), &request(&url));
+    let session = Session::for_stream(
+        bench.state.web.clone(),
+        &request(&url),
+        &url.parse().unwrap(),
+    );
     let source = hls::Source {
         url: &url,
         quality: "best",
@@ -526,7 +530,11 @@ async fn separate_video_and_sound_become_two_files() {
         audio: Some(&audio),
     };
     let workspace = Workspace::new(&bench.root.join("state"), &bench.root.join("out"));
-    let session = Session::for_stream(bench.state.web.clone(), &request(&bench.base));
+    let session = Session::for_stream(
+        bench.state.web.clone(),
+        &request(&bench.base),
+        &bench.base.parse().unwrap(),
+    );
     let progress = Progress::new(&bench.state, "");
     let files = site::fetch_tracks(progress, &session, &choice, false, &workspace)
         .await

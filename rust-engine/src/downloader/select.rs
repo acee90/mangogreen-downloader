@@ -18,6 +18,11 @@ pub fn select<'a>(formats: &'a [Format], quality: &str, audio_only: bool) -> Opt
         .filter(|f| f.video == Codec::None && f.audio != Codec::None)
         .collect();
     let mut videos: Vec<&Format> = formats.iter().filter(|f| f.video != Codec::None).collect();
+    let best_video = videos.iter().max_by_key(|f| rank(f)).copied();
+    let paired = |video: &Format| {
+        let url = video.sound.as_ref()?;
+        sound.iter().find(|f| f.url == *url).copied()
+    };
     // Without a separate track, a video that has its own sound beats a silent one.
     if (sound.is_empty() || audio_only) && videos.iter().any(|f| f.audio != Codec::None) {
         videos.retain(|f| f.audio != Codec::None);
@@ -25,7 +30,9 @@ pub fn select<'a>(formats: &'a [Format], quality: &str, audio_only: bool) -> Opt
 
     if audio_only {
         // M4A holds AAC, and anything else would have to be encoded again.
-        let best = best_audio(&sound, false);
+        let best = best_video
+            .and_then(paired)
+            .or_else(|| best_audio(&sound, false));
         let main = best.or_else(|| videos.into_iter().max_by_key(|f| rank(f)))?;
         return Some(Choice { main, audio: None });
     }
@@ -50,7 +57,7 @@ pub fn select<'a>(formats: &'a [Format], quality: &str, audio_only: bool) -> Opt
         }
     };
     let audio = match main.audio {
-        Codec::None => best_audio(&sound, is_webm_video(&main.video)),
+        Codec::None => paired(main).or_else(|| best_audio(&sound, is_webm_video(&main.video))),
         _ => None,
     };
     Some(Choice { main, audio })
@@ -181,6 +188,22 @@ mod tests {
         assert_eq!(pick(&formats, "best", true), ("whole".into(), None));
         assert_eq!(pick(&formats[..1], "best", false), ("silent".into(), None));
         assert!(select(&[], "best", false).is_none());
+    }
+
+    #[test]
+    fn a_video_keeps_the_sound_it_is_paired_with() {
+        let mut formats = [
+            format("hi", 0, "", "mp4a"),
+            format("1080", 1080, "avc1", ""),
+            format("lo", 0, "", "mp4a"),
+            format("360", 360, "avc1", ""),
+        ];
+        formats[1].sound = Some("hi".to_string());
+        formats[3].sound = Some("lo".to_string());
+        let hi = Some("hi".to_string());
+        assert_eq!(pick(&formats, "best", false), ("1080".into(), hi));
+        assert_eq!(pick(&formats, "360", false).1.unwrap(), "lo");
+        assert_eq!(pick(&formats, "best", true).0, "hi");
     }
 
     #[test]

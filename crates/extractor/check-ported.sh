@@ -4,6 +4,8 @@
 #
 #   check-ported.sh [PORTED.toml] [yt-dlp version, default: the newest]
 set -euo pipefail
+# Without this, a failed download inside $(release ...) would look like a removed file.
+shopt -s inherit_errexit
 
 LEDGER="${1:-$(dirname "${BASH_SOURCE[0]}")/PORTED.toml}"
 # GitHub refuses issues over 65,536 characters.

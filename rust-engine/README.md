@@ -13,7 +13,7 @@ cargo build --release
 
 ## ffmpeg
 
-HLS와 DASH 조각이나 따로 받은 영상과 음성을 MP4, WebM, M4A로 합칠 때만 사용합니다. `build-ffmpeg.sh`는 필요한 부품만 담은 정적 ffmpeg(약 3.5MB)을 엔진 옆에 `metube-ffmpeg`으로 만듭니다. C 컴파일러와 `make`가 필요합니다.
+HLS와 DASH 조각이나 따로 받은 영상과 음성을 MP4, WebM, M4A로 합칠 때만 사용합니다. `build-ffmpeg.sh`는 필요한 부품만 담은 정적 ffmpeg(약 4MB)을 엔진 옆에 `metube-ffmpeg`으로 만듭니다. C 컴파일러와 `make`가 필요합니다.
 
 엔진은 `metube-ffmpeg`을 먼저 쓰고, 없거나 처리하지 못하는 코덱이면 시스템 `ffmpeg`을 시도합니다. 오디오는 재인코딩하지 않고 그대로 추출합니다. 단, 원본이 MP3처럼 M4A에 담을 수 없는 코덱이면 시스템 `ffmpeg`으로 AAC 변환하며, 없으면 실패합니다.
 

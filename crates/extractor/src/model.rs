@@ -22,6 +22,8 @@ pub struct Format {
     pub bitrate: Option<u64>,
     pub video: Codec,
     pub audio: Codec,
+    /// The address of the format that holds this video's sound, if the site pairs them.
+    pub sound: Option<String>,
     /// Headers that the media server requires.
     pub headers: Vec<(String, String)>,
 }

@@ -30,17 +30,18 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   STATIC=(--extra-ldflags=-static)
 fi
 
-# 디코더는 재생용이 아니라, TS에서 샘플레이트 등 스트림 정보를 읽는 데 필요합니다.
+# 디코더는 재생용이 아니라 샘플레이트나 픽셀 형식 같은 스트림 정보를 읽는 데 필요합니다.
+# vp9가 없으면 VP9를 담은 MP4가 오류 없이 깨집니다.
 echo "ffmpeg ${VERSION} 빌드 중..."
 if ! { ./configure \
     --disable-everything --disable-autodetect --disable-network \
     --disable-doc --disable-debug --disable-ffplay --disable-ffprobe \
     --disable-avdevice --disable-x86asm --enable-small \
     --enable-protocol=file \
-    --enable-demuxer=mpegts,mov,matroska,aac,mp3,ac3,eac3 \
+    --enable-demuxer=concat,mpegts,mov,matroska,aac,mp3,ac3,eac3 \
     --enable-muxer=mp4,ipod,mpegts,webm \
     --enable-parser=h264,hevc,vp8,vp9,av1,opus,vorbis,aac,aac_latm,mpegaudio,ac3 \
-    --enable-decoder=aac,aac_latm,mp3,ac3,eac3 \
+    --enable-decoder=vp9,aac,aac_latm,mp3,ac3,eac3 \
     --enable-bsf=aac_adtstoasc,extract_extradata,h264_mp4toannexb,hevc_mp4toannexb \
     "${STATIC[@]+"${STATIC[@]}"}" \
   && make -j"$(getconf _NPROCESSORS_ONLN)" ffmpeg; } >build.log 2>&1; then

@@ -253,6 +253,7 @@ async fn join_segments(
     }
 
     let single = runs.len() == 1;
+    let webm = !single && runs.iter().any(|(init, _)| is_webm_init(init));
     let mut files = Vec::new();
     for (i, (init, segments)) in runs.iter().enumerate() {
         let joined = dir.join(format!("{track}_{i}.joined"));
@@ -261,18 +262,41 @@ async fn join_segments(
             files.push(joined);
             continue;
         }
-        // An MP4 file can hold only one init section, so each run becomes MPEG-TS first.
-        let ts = dir.join(format!("{track}_{i}.ts"));
-        mux::mpegts(&joined, &ts).await?;
+        // An MP4 file can hold only one init section, so each run is converted first. This also
+        // gives all runs the same time units.
+        let converted = dir.join(format!("{track}_{i}.{}", if webm { "webm" } else { "ts" }));
+        if webm {
+            mux::webm(&joined, None, &converted).await?;
+        } else {
+            mux::mpegts(&joined, &converted).await?;
+        }
         let _ = tokio::fs::remove_file(&joined).await;
-        files.push(ts);
+        files.push(converted);
     }
     if single {
         return Ok(files.remove(0));
     }
+    if webm {
+        let output = dir.join(format!("{track}.webm"));
+        mux::join_webm(&files, &output).await?;
+        for file in files {
+            let _ = tokio::fs::remove_file(file).await;
+        }
+        return Ok(output);
+    }
     let output = dir.join(format!("{track}.ts"));
     concat(&[], &files, &output).await?;
     Ok(output)
+}
+
+/// Whether an init section announces codecs that belong in WebM and that MPEG-TS cannot hold.
+fn is_webm_init(init: &[u8]) -> bool {
+    const EBML: &[u8] = &[0x1a, 0x45, 0xdf, 0xa3];
+    let sample_entries: [&[u8; 4]; 4] = [b"vp08", b"vp09", b"av01", b"Opus"];
+    init.starts_with(EBML)
+        || init
+            .windows(4)
+            .any(|bytes| sample_entries.iter().any(|entry| bytes == *entry))
 }
 
 async fn write(path: &Path, data: &[u8]) -> Result<()> {

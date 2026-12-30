@@ -126,7 +126,7 @@ fn video_object(value: &Value) -> VideoObject {
 /// Parses `PT1H2M3.5S`, `1:02:03`, `2:03` and plain seconds.
 pub fn parse_duration(text: &str) -> Option<Duration> {
     static ISO: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^P(?:([\d.]+)D)?(?:T(?:([\d.]+)H)?(?:([\d.]+)M)?(?:([\d.]+)S)?)?$")
+        Regex::new(r"(?i)^P(?:([\d.]+)Y)?(?:([\d.]+)M)?(?:([\d.]+)D)?(?:T(?:([\d.]+)H)?(?:([\d.]+)M)?(?:([\d.]+)S)?)?$")
             .expect("valid")
     });
     let text = text.trim();
@@ -135,7 +135,9 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
             return None;
         }
         let mut seconds = 0.0;
-        for (part, unit) in parts.iter().skip(1).zip([86400.0, 3600.0, 60.0, 1.0]) {
+        // Years and months only ever occur as zeros.
+        const UNITS: [f64; 6] = [365.0 * 86400.0, 30.0 * 86400.0, 86400.0, 3600.0, 60.0, 1.0];
+        for (part, unit) in parts.iter().skip(1).zip(UNITS) {
             seconds += part.map_or(Ok(0.0), |p| p.as_str().parse::<f64>()).ok()? * unit;
         }
         seconds
@@ -213,6 +215,7 @@ mod tests {
         let seconds = |text| parse_duration(text).map(|d| d.as_secs_f64());
         assert_eq!(seconds("PT1H2M3.5S"), Some(3723.5));
         assert_eq!(seconds("P1DT1S"), Some(86401.0));
+        assert_eq!(seconds("P0Y0M0DT0H3M16.000S"), Some(196.0));
         assert_eq!(seconds("1:02:03"), Some(3723.0));
         assert_eq!(seconds("61.5"), Some(61.5));
         for bad in ["", "P", "PT", "1:2:3:4", "-5", "inf", "live"] {

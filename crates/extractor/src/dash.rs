@@ -1,6 +1,7 @@
 //! Reads DASH manifests (ISO/IEC 23009-1).
 
 use roxmltree::{Document, Node};
+use std::cell::Cell;
 use std::collections::HashMap;
 use url::Url;
 
@@ -9,6 +10,8 @@ use crate::{Codec, ExtractError, Format, Protocol, Result, page};
 
 /// Nothing real is longer, and a broken manifest must not fill the memory.
 const MAX_SEGMENTS: usize = 200_000;
+/// For the segments of all streams together.
+const MAX_BYTES: usize = 256 << 20;
 
 /// Lists the manifest's streams. Subtitles, previews and other languages are left out.
 pub fn formats(text: &str, base_url: &Url) -> Result<Vec<Format>> {
@@ -27,6 +30,7 @@ pub fn formats(text: &str, base_url: &Url) -> Result<Vec<Format>> {
 
     let mut streams: Vec<Stream> = Vec::new();
     let mut protected = false;
+    let budget = Cell::new(MAX_BYTES);
     let mut start = 0.0;
     for (i, period) in periods.iter().enumerate() {
         start = period.attribute("start").and_then(seconds).unwrap_or(start);
@@ -36,7 +40,7 @@ pub fn formats(text: &str, base_url: &Url) -> Result<Vec<Format>> {
             .and_then(seconds)
             .or_else(|| Some(next?.attribute("start").and_then(seconds)? - start))
             .or_else(|| Some(total.filter(|_| next.is_none())? - start));
-        let found = period_streams(*period, &base, duration, &mut protected)?;
+        let found = period_streams(*period, &base, duration, &budget, &mut protected)?;
         start += duration.unwrap_or(0.0);
         if i == 0 {
             streams = found;
@@ -93,6 +97,7 @@ fn period_streams(
     period: Node,
     base: &Url,
     duration: Option<f64>,
+    budget: &Cell<usize>,
     protected: &mut bool,
 ) -> Result<Vec<Stream>> {
     let base = join_base(base, period);
@@ -103,15 +108,17 @@ fn period_streams(
     // The main language, or else the one listed first.
     let main_sound = sound
         .iter()
-        .find(|s| role(***s) == Some("main"))
-        .or(sound.first());
+        .find(|s| roles(***s).any(|role| role == "main"))
+        .or(sound.first())
+        .copied();
     let language = main_sound.and_then(|s| s.attribute("lang"));
 
     let mut streams = Vec::new();
     for set in &sets {
         let is_audio = kind(*set) == "audio";
-        let other_role = !matches!(role(*set), None | Some("main"));
-        if is_audio && (set.attribute("lang") != language || other_role && sound.len() > 1) {
+        let other_role = roles(*set).next().is_some() && !roles(*set).any(|role| role == "main");
+        if is_audio && Some(set) != main_sound && (set.attribute("lang") != language || other_role)
+        {
             continue;
         }
         let set_base = join_base(&base, *set);
@@ -142,6 +149,7 @@ fn period_streams(
                 rep,
                 base: &base,
                 duration,
+                budget,
             };
             let (url, protocol) = match source.segments()? {
                 Some(segments) if segments.is_empty() => continue,
@@ -181,6 +189,8 @@ struct Source<'a, 'i> {
     base: &'a Url,
     /// Of the period, in seconds.
     duration: Option<f64>,
+    /// How many bytes the manifest's segments may still take.
+    budget: &'a Cell<usize>,
 }
 
 impl<'a, 'i> Source<'a, 'i> {
@@ -228,7 +238,7 @@ impl<'a, 'i> Source<'a, 'i> {
         let times: Vec<u64> = match (timeline, number("duration").filter(|d| *d > 0)) {
             (Some(timeline), _) => {
                 let offset = number("presentationTimeOffset").unwrap_or(0);
-                timeline_starts(timeline, end.map(|end| end as u64 + offset))
+                timeline_starts(timeline, end.map(|end| end as u64 + offset))?
             }
             (None, Some(length)) => {
                 let last =
@@ -239,9 +249,10 @@ impl<'a, 'i> Source<'a, 'i> {
                         Some((end? / length as f64 - 1e-3).ceil().max(1.0) as u64)
                     })
                     .ok_or_else(|| missing("duration"))?;
-                (0..count.min(MAX_SEGMENTS as u64))
-                    .map(|i| i.saturating_mul(length))
-                    .collect()
+                if count > MAX_SEGMENTS as u64 {
+                    return Err(too_long());
+                }
+                (0..count).map(|i| i.saturating_mul(length)).collect()
             }
             (None, None) => vec![0],
         };
@@ -249,12 +260,8 @@ impl<'a, 'i> Source<'a, 'i> {
             .iter()
             .zip(first..)
             .map(|(time, number)| {
-                Ok(Segment {
-                    url: self.link(&self.fill(media, number, *time))?,
-                    range: None,
-                    key: None,
-                    init: init.clone(),
-                })
+                let url = self.link(&self.fill(media, number, *time))?;
+                self.segment(url, None, &init)
             })
             .collect()
     }
@@ -279,17 +286,29 @@ impl<'a, 'i> Source<'a, 'i> {
             .find(|list| children(**list, "SegmentURL").next().is_some())
             .into_iter()
             .flat_map(|list| children(*list, "SegmentURL"))
-            .take(MAX_SEGMENTS)
             .map(|node| {
                 let (url, range) = link(node, "media", "mediaRange")?;
-                Ok(Segment {
-                    url,
-                    range,
-                    key: None,
-                    init: init.clone(),
-                })
+                self.segment(url, range, &init)
             })
             .collect()
+    }
+
+    fn segment(
+        &self,
+        url: String,
+        range: Option<ByteRange>,
+        init: &Option<InitSection>,
+    ) -> Result<Segment> {
+        let init_url = init.as_ref().map_or(0, |init| init.url.len());
+        let size = size_of::<Segment>() + url.len() + init_url;
+        let left = self.budget.get().checked_sub(size).ok_or_else(too_long)?;
+        self.budget.set(left);
+        Ok(Segment {
+            url,
+            range,
+            key: None,
+            init: init.clone(),
+        })
     }
 
     fn link(&self, address: &str) -> Result<String> {
@@ -328,7 +347,7 @@ impl<'a, 'i> Source<'a, 'i> {
 }
 
 /// The start of every segment. A negative repeat count lasts until the next entry or the end.
-fn timeline_starts(timeline: Node, end: Option<u64>) -> Vec<u64> {
+fn timeline_starts(timeline: Node, end: Option<u64>) -> Result<Vec<u64>> {
     let entries: Vec<Node> = children(timeline, "S").collect();
     let number = |node: &Node, name| node.attribute(name).and_then(|v| v.parse::<i64>().ok());
     let mut starts = Vec::new();
@@ -340,19 +359,24 @@ fn timeline_starts(timeline: Node, end: Option<u64>) -> Vec<u64> {
             repeat if repeat >= 0 => repeat as u64 + 1,
             _ => {
                 let next = entries.get(i + 1).and_then(|next| number(next, "t"));
-                let until = next.map(|t| t.max(0) as u64).or(end).unwrap_or(0);
+                let until = next.map(|t| t.max(0) as u64).or(end);
+                let until = until.ok_or_else(|| ExtractError::missing("DASH duration"))?;
                 until.saturating_sub(time).div_ceil(length.max(1)).max(1)
             }
         };
+        if count > (MAX_SEGMENTS - starts.len()) as u64 {
+            return Err(too_long());
+        }
         for _ in 0..count {
-            if starts.len() >= MAX_SEGMENTS {
-                return starts;
-            }
             starts.push(time);
             time = time.saturating_add(length);
         }
     }
-    starts
+    Ok(starts)
+}
+
+fn too_long() -> ExtractError {
+    ExtractError::Unsupported("DASH manifest with too many segments".to_string())
 }
 
 fn children<'a, 'i: 'a>(
@@ -376,8 +400,8 @@ fn kind<'a>(set: Node<'a, '_>) -> &'a str {
     mime.unwrap_or("").split('/').next().unwrap_or("")
 }
 
-fn role<'a>(set: Node<'a, '_>) -> Option<&'a str> {
-    children(set, "Role").find_map(|role| role.attribute("value"))
+fn roles<'a>(set: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
+    children(set, "Role").filter_map(|role| role.attribute("value"))
 }
 
 /// Whether the set only holds pictures for fast forward.
@@ -544,6 +568,48 @@ mod tests {
         let found = parse(&body).unwrap();
         let names: Vec<_> = found.iter().map(|f| &f.url[22..]).collect();
         assert_eq!(names, ["v", "ko"]);
+    }
+
+    #[test]
+    fn the_only_sound_is_kept_whatever_its_role() {
+        let set = |id: &str, roles: &str| {
+            format!(
+                r#"<AdaptationSet mimeType="audio/mp4">{roles}
+                  <Representation id="{id}"><BaseURL>{id}</BaseURL></Representation></AdaptationSet>"#
+            )
+        };
+        let names = |sets: [String; 2]| -> Vec<String> {
+            let found = parse(&format!("<Period>{}</Period>", sets.concat())).unwrap();
+            found.iter().map(|f| f.url[22..].to_string()).collect()
+        };
+        let dub = r#"<Role value="dub"/>"#;
+        let main = r#"<Role value="dub"/><Role value="main"/>"#;
+        let comments = r#"<Role value="commentary"/>"#;
+        assert_eq!(names([set("a", comments), set("b", main)]), ["b"]);
+        assert_eq!(names([set("a", dub), set("b", dub)]), ["a"]);
+    }
+
+    #[test]
+    fn segments_are_neither_guessed_nor_unlimited() {
+        let base = Url::parse("https://cdn.example/").unwrap();
+        let open_end = r#"<MPD><Period><AdaptationSet mimeType="video/mp4"><Representation>
+            <SegmentTemplate media="$Time$"><SegmentTimeline><S d="2" r="-1"/></SegmentTimeline>
+            </SegmentTemplate></Representation></AdaptationSet></Period></MPD>"#;
+        let result = formats(open_end, &base);
+        assert!(matches!(result, Err(ExtractError::SiteChanged(_))));
+
+        let huge = |last: u32, streams: usize| {
+            parse(&format!(
+                r#"<Period><AdaptationSet mimeType="video/mp4">
+                  <SegmentTemplate media="$Number$" duration="1" endNumber="{last}"/>{}
+                </AdaptationSet></Period>"#,
+                "<Representation/>".repeat(streams)
+            ))
+        };
+        let refused = |r| matches!(r, Err(ExtractError::Unsupported(_)));
+        assert!(refused(huge(999_999_999, 1)));
+        assert!(refused(huge(150_000, 40)));
+        assert_eq!(huge(10_000, 20).unwrap().len(), 20);
     }
 
     #[test]

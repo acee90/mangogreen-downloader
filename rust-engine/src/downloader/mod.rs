@@ -195,7 +195,7 @@ async fn download(
             Err(DownloadError::WebPage) if kind.is_none() && state.public_web.allows(&parsed) => {
                 let session = Session::for_page(state.public_web.clone(), req, &parsed)
                     .with_jar(jar.cloned());
-                let site = metube_extractor::ANY_PAGE;
+                let site = mangogreen_extractor::ANY_PAGE;
                 let output =
                     match site::download(progress, site, &parsed, &session, req, workspace).await {
                         // The page's name turned out to be a local one.
@@ -230,7 +230,7 @@ async fn download(
         }
         None if kind.as_deref() == Some("mpd") => {
             let (text, base) = fetch::text(&session, url).await?;
-            let formats = metube_extractor::dash::formats(&text, &base)?;
+            let formats = mangogreen_extractor::dash::formats(&text, &base)?;
             let choice = select::select(&formats, &req.quality, audio_only)
                 .ok_or(DownloadError::NoPlayableStream)?;
             site::save(progress, &session, &choice, audio_only, workspace).await?

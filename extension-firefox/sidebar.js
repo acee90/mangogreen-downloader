@@ -8,7 +8,7 @@
   const HISTORY_POLL_MS = 2000;
   const waitLabels = {
     queued: ['순서 대기', '자리가 나면 자동으로 시작합니다.'],
-    pending: ['수동 시작 대기', 'MeTube 웹 화면에서 시작하세요.'],
+    pending: ['수동 시작 대기', '웹 화면에서 시작하세요.'],
     scheduled: ['방송 예정', '방송이 시작되면 받습니다.'],
   };
 
@@ -33,7 +33,7 @@
   const mediaList = document.getElementById('mediaList');
   const downloadsView = document.getElementById('downloadsView');
   const tabSummary = document.getElementById('tabSummary');
-  const openMeTubeBtn = document.getElementById('openMeTubeBtn');
+  const openEngineBtn = document.getElementById('openEngineBtn');
 
   let activeTab = null;
   let activeView = 'sniffer';
@@ -154,7 +154,7 @@
     healthBadge.textContent = '확인 중…';
     healthBadge.title = '';
     const serverUrl = currentSettings.serverUrl;
-    const res = await browser.runtime.sendMessage({ type: 'checkMeTubeHealth', serverUrl });
+    const res = await browser.runtime.sendMessage({ type: 'checkEngineHealth', serverUrl });
     if (serverUrl === currentSettings.serverUrl) {
       showHealth(res);
     }
@@ -167,13 +167,13 @@
     }
     if (res.code === 'CORS_REFUSED') {
       const origin = res.origin || extensionOrigin;
-      return `MeTube가 이 확장의 요청을 차단했습니다. 서버의 CORS_ALLOWED_ORIGINS에 ${origin}을 추가한 뒤 엔진을 다시 시작하세요.`;
+      return `엔진이 이 확장의 요청을 차단했습니다. 엔진의 CORS_ALLOWED_ORIGINS에 ${origin}을 추가한 뒤 엔진을 다시 시작하세요.`;
     }
     if (res.code === 'OVERRIDES_DISABLED') {
-      return 'MeTube에서 헤더 전달이 비활성화되어 있습니다. ALLOW_YTDL_OPTIONS_OVERRIDES=true 로 실행하세요.';
+      return '엔진에서 헤더 전달이 비활성화되어 있습니다. ALLOW_YTDL_OPTIONS_OVERRIDES=true 로 실행하세요.';
     }
     if (res.code === 'UNREACHABLE') {
-      return `MeTube 서버(${currentSettings.serverUrl})에 연결할 수 없습니다.`;
+      return `엔진(${currentSettings.serverUrl})에 연결할 수 없습니다.`;
     }
     return res.error || '요청을 처리하지 못했습니다.';
   }
@@ -668,25 +668,25 @@
       const statusEl = document.createElement('div');
       statusEl.className = 'item-status hidden';
 
-      const metubeBtn = document.createElement('button');
-      metubeBtn.type = 'button';
-      metubeBtn.className = 'btn btn-primary';
-      metubeBtn.textContent = 'MeTube로 받기';
-      metubeBtn.addEventListener('click', async () => {
-        metubeBtn.disabled = true;
-        metubeBtn.textContent = '전송 중…';
+      const engineBtn = document.createElement('button');
+      engineBtn.type = 'button';
+      engineBtn.className = 'btn btn-primary';
+      engineBtn.textContent = 'MangoGreen으로 받기';
+      engineBtn.addEventListener('click', async () => {
+        engineBtn.disabled = true;
+        engineBtn.textContent = '전송 중…';
         statusEl.className = 'item-status hidden';
         showAlert('');
 
         const res = await browser.runtime.sendMessage({
-          type: 'sendToMeTube',
+          type: 'sendToEngine',
           item,
           tabTitle: activeTab ? activeTab.title : '',
           settings: currentSettings,
         });
 
-        metubeBtn.disabled = false;
-        metubeBtn.textContent = 'MeTube로 받기';
+        engineBtn.disabled = false;
+        engineBtn.textContent = 'MangoGreen으로 받기';
 
         if (res && res.ok) {
           statusEl.textContent = '백그라운드 큐에 추가되었습니다 ✓';
@@ -706,7 +706,7 @@
       directBtn.textContent = '직접 받기';
       if (!item.directDownloadable) {
         directBtn.disabled = true;
-        directBtn.title = 'HLS(.m3u8)/DASH(.mpd) 스트림은 MeTube로 받기를 사용하세요.';
+        directBtn.title = 'HLS(.m3u8)/DASH(.mpd) 스트림은 MangoGreen으로 받기를 사용하세요.';
       } else {
         directBtn.addEventListener('click', async () => {
           directBtn.disabled = true;
@@ -743,7 +743,7 @@
         }
       });
 
-      actions.appendChild(metubeBtn);
+      actions.appendChild(engineBtn);
       actions.appendChild(directBtn);
       actions.appendChild(copyBtn);
 
@@ -844,7 +844,7 @@
         }
       } catch {
         if (currentSettings.serverUrl === serverUrl) {
-          showAlert('MeTube 요청을 완료하지 못했습니다.', false);
+          showAlert('요청을 완료하지 못했습니다.', false);
         }
       }
       try {
@@ -857,14 +857,14 @@
     }
 
     const remove = createDownloadActionButton(where === 'done' ? '목록 지우기' : '취소',
-      () => runAction('deleteMeTubeItem', remove, '처리 중…'));
+      () => runAction('deleteEngineItem', remove, '처리 중…'));
     const retry = createDownloadActionButton('다시 받기',
-      () => runAction('retryMeTubeItem', retry, '요청 중…'));
+      () => runAction('retryEngineItem', retry, '요청 중…'));
     let currentEntry = null;
     const copyErr = createDownloadActionButton('에러 복사', async () => {
       if (!currentEntry) return;
       const report = [
-        '[MeTube Error Report]',
+        '[MangoGreen Downloader Error Report]',
         `Title: ${currentEntry.title || currentEntry.filename || '-'}`,
         `URL: ${currentEntry.url || '-'}`,
         `Status: ${currentEntry.status || 'error'}`,
@@ -1031,7 +1031,7 @@
     const request = ++historyRequest;
     let res;
     try {
-      res = await browser.runtime.sendMessage({ type: 'getMeTubeHistory', serverUrl });
+      res = await browser.runtime.sendMessage({ type: 'getEngineHistory', serverUrl });
     } catch {
       res = { ok: false, code: 'UNREACHABLE' };
     }
@@ -1168,9 +1168,9 @@
     }
     const ok = await refreshHealth();
     if (ok) {
-      showAlert('MeTube 서버 연결에 성공했습니다.', true);
+      showAlert('엔진 연결에 성공했습니다.', true);
     } else {
-      showAlert(`MeTube 서버(${currentSettings.serverUrl})에 연결할 수 없습니다.`, false);
+      showAlert(`엔진(${currentSettings.serverUrl})에 연결할 수 없습니다.`, false);
     }
   });
 
@@ -1206,7 +1206,7 @@
     }
   });
 
-  openMeTubeBtn.addEventListener('click', async () => {
+  openEngineBtn.addEventListener('click', async () => {
     if (!await prepareEngine()) {
       return;
     }

@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use super::*;
 use crate::models::{Config, DownloadEntry};
 use crate::net::Web;
-use metube_extractor::{
+use mangogreen_extractor::{
     Codec, Context, ExtractError, Extractor, Format, MediaInfo, Request, page as html,
 };
 
@@ -30,7 +30,7 @@ impl Bench {
     async fn new(router: Router) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
-            "metube-test-{}-{}",
+            "mangogreen-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -679,9 +679,9 @@ async fn separate_video_and_sound_become_two_files() {
     let format = |name: &str, video, audio| Format {
         url: format!("{}/{name}", bench.base),
         protocol: if name.ends_with("m3u8") {
-            metube_extractor::Protocol::Hls
+            mangogreen_extractor::Protocol::Hls
         } else {
-            metube_extractor::Protocol::Http
+            mangogreen_extractor::Protocol::Http
         },
         video,
         audio,

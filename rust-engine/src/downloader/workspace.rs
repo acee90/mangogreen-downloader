@@ -21,7 +21,7 @@ impl Workspace {
         let id = format!("{:x}-{}", now_nanos(), NEXT.fetch_add(1, Ordering::Relaxed));
         Self {
             dir: state_dir.join("tmp").join(&id),
-            part: download_dir.join(format!("metube-{id}.part")),
+            part: download_dir.join(format!("mangogreen-{id}.part")),
         }
     }
 

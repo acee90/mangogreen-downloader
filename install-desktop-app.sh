@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_SCRIPT="${REPO_ROOT}/tray/metube_app.sh"
-ENGINE_BIN="${REPO_ROOT}/target/release/metube-rust-engine"
+ENGINE_BIN="${REPO_ROOT}/target/release/mangogreen-engine"
 ICON_PATH="${REPO_ROOT}/extension-firefox/icon.svg"
 
 if [[ ! -x "$ENGINE_BIN" ]]; then
@@ -18,9 +18,9 @@ mkdir -p "$APPS_DIR"
 cat > "${APPS_DIR}/metube.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=MeTube
+Name=MangoGreen Downloader
 GenericName=Video Downloader
-Comment=MeTube 백그라운드 다운로더 및 웹 GUI 실행
+Comment=영상과 음악을 내 컴퓨터에 저장하는 다운로더
 Exec=${APP_SCRIPT}
 Icon=${ICON_PATH}
 Terminal=false
@@ -39,7 +39,7 @@ mkdir -p "$NM_DIR"
 cat > "${NM_DIR}/org.metube.engine.json" <<MANIFEST
 {
   "name": "org.metube.engine",
-  "description": "Start MeTube background engine from Firefox",
+  "description": "Start the MangoGreen Downloader engine from Firefox",
   "path": "${ENGINE_BIN}",
   "type": "stdio",
   "allowed_extensions": [
@@ -51,8 +51,12 @@ MANIFEST
 echo "✓ 데스크톱 앱 등록 완료: ${APPS_DIR}/metube.desktop"
 echo "✓ Firefox Native Messaging 등록 완료: ${NM_DIR}/org.metube.engine.json"
 
-if [[ ! -x "$(dirname "$ENGINE_BIN")/metube-ffmpeg" ]] && ! command -v ffmpeg >/dev/null 2>&1; then
+if [[ ! -x "$(dirname "$ENGINE_BIN")/mangogreen-ffmpeg" ]] && [[ ! -x "$(dirname "$ENGINE_BIN")/metube-ffmpeg" ]] && ! command -v ffmpeg >/dev/null 2>&1; then
   echo "! ffmpeg이 없어 HLS를 저장할 수 없습니다. rust-engine/build-ffmpeg.sh를 실행하세요."
+fi
+
+if pgrep -f metube-rust-engine >/dev/null 2>&1; then
+  echo "! 이름을 바꾸기 전의 엔진이 아직 켜져 있습니다. 종료해야 새 엔진이 켜집니다: pkill -f metube-rust-engine"
 fi
 
 if [[ -d "${REPO_ROOT}/rust-engine/target" ]]; then

@@ -203,7 +203,7 @@
     return cleaned.slice(0, limit).replace(/[.\s]+$/g, '');
   }
 
-  function buildMeTubeAddPayload(item, settings, tabTitle) {
+  function buildEngineAddPayload(item, settings, tabTitle) {
     const merged = Object.assign({}, DEFAULT_SETTINGS, settings || {});
     const isAudio = item && item.kind === 'audio';
     const prefix = merged.usePageTitlePrefix ? sanitizeNamePrefix(tabTitle || '') : '';
@@ -367,7 +367,7 @@
     applyPreviewHeaders,
     applyPreviewCorsHeaders,
     sanitizeNamePrefix,
-    buildMeTubeAddPayload,
+    buildEngineAddPayload,
     normalizeServerUrl,
     isLocalEngine,
     formatBytes,

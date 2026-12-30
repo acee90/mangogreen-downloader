@@ -1,8 +1,8 @@
 [package]
-name = "metube-rust-engine"
+name = "mangogreen-engine"
 version = "0.1.0"
 edition = "2024"
-description = "Lightweight pure-Rust HLS/MP4 background download engine compatible with MeTube API"
+description = "Download engine and web page of MangoGreen Downloader"
 
 [dependencies]
 async-trait = "0.1"
@@ -10,7 +10,7 @@ aes = "0.8"
 axum = "0.8"
 cbc = "0.1"
 futures = "0.3"
-metube-extractor = { path = "../crates/extractor" }
+mangogreen-extractor = { path = "../crates/extractor" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate"] }
 # Compiled in: Firefox's cookies are an SQLite database.
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }

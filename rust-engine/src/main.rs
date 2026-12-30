@@ -31,7 +31,7 @@ async fn main() {
 
     let bind_addr = format!("{}:{}", config.host, config.port);
     tracing::info!(
-        "Starting metube-rust-engine on http://{} (DOWNLOAD_DIR={}, HLS_CONCURRENCY={})",
+        "Starting mangogreen-engine on http://{} (DOWNLOAD_DIR={}, HLS_CONCURRENCY={})",
         bind_addr,
         config.download_dir.display(),
         config.hls_concurrency
@@ -60,10 +60,10 @@ async fn shutdown_signal() {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = terminate.recv() => {}
             }
-            tracing::info!("Shutting down metube-rust-engine");
+            tracing::info!("Shutting down mangogreen-engine");
             return;
         }
     }
     let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("Shutting down metube-rust-engine");
+    tracing::info!("Shutting down mangogreen-engine");
 }

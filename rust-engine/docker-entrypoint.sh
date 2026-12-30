@@ -4,7 +4,7 @@ set -eu
 
 # docker run --user로 실행하면 이미 일반 사용자입니다.
 if [ "$(id -u)" -ne 0 ]; then
-  exec metube-rust-engine "$@"
+  exec mangogreen-engine "$@"
 fi
 
 for dir in "$DOWNLOAD_DIR" "$STATE_DIR"; do
@@ -14,4 +14,4 @@ for dir in "$DOWNLOAD_DIR" "$STATE_DIR"; do
     chown "$PUID:$PGID" "$dir" || echo "경고: $dir 폴더의 소유자를 $PUID:$PGID(으)로 바꾸지 못했습니다." >&2
   fi
 done
-exec su-exec "$PUID:$PGID" metube-rust-engine "$@"
+exec su-exec "$PUID:$PGID" mangogreen-engine "$@"

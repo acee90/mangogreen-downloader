@@ -1,4 +1,4 @@
-use metube_extractor::MediaInfo;
+use mangogreen_extractor::MediaInfo;
 use std::time::Instant;
 
 use crate::models::AppState;

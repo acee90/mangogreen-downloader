@@ -1,5 +1,12 @@
 # Agent Guidelines
 
+The product is **MangoGreen Downloader**, a sibling of MangoGreen Subtitle: the Rust engine with
+its web page, Docker image and Firefox extension. "MeTube" below means the original Python and
+Angular code in `app/` and `ui/`, which will be removed. Keep these old names, because existing
+installations depend on them: the folders `~/Downloads/metube` and `.metube`, the extension ID
+`metube-sniffer@local`, the native messaging host `org.metube.engine` and the fallbacks for
+`METUBE_*` in `compose.yaml`.
+
 ## Project scope — read this before planning a feature
 
 MeTube's contract is: give it a URL, it runs yt-dlp well, and correct files appear.
@@ -102,7 +109,7 @@ uv run pytest app/tests/
 The Rust and extension checks run in CI (`.github/workflows/rust.yml`) on every pull
 request. The frontend and backend checks do not run in CI: run them by hand when you
 change `ui/` or `app/`. After changing the Docker image, run `docker compose build` and
-`rust-engine/docker-check.sh metube-engine`. All of them must pass.
+`rust-engine/docker-check.sh mangogreen-downloader`. All of them must pass.
 
 The backend tests need no frontend build and can run from the repo root or
 from `app/`: `app/tests/conftest.py` points `BASE_DIR` at a stand-in UI

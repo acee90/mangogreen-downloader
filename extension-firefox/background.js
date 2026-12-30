@@ -265,16 +265,16 @@
 
   function connectionFailure(base, error, hasResponse) {
     if (error?.name === 'AbortError') {
-      return { ok: false, code: 'TIMEOUT', error: 'MeTube 서버 응답 시간이 초과되었습니다.' };
+      return { ok: false, code: 'TIMEOUT', error: '엔진 응답 시간이 초과되었습니다.' };
     }
     if (hasResponse) {
-      return { ok: false, code: 'INVALID_RESPONSE', error: 'MeTube 서버 응답을 읽을 수 없습니다.' };
+      return { ok: false, code: 'INVALID_RESPONSE', error: '엔진 응답을 읽을 수 없습니다.' };
     }
     return { ok: false, code: MediaMatcher.isLocalEngine(base) ? 'LOCAL_OFFLINE' : 'UNREACHABLE',
-      error: 'MeTube 서버에 연결할 수 없습니다.' };
+      error: '엔진에 연결할 수 없습니다.' };
   }
 
-  async function checkMeTubeHealth(serverUrl, wake = false) {
+  async function checkEngineHealth(serverUrl, wake = false) {
     const base = MediaMatcher.normalizeServerUrl(serverUrl || currentSettings.serverUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
@@ -307,7 +307,7 @@
   }
 
   async function wakeLocalEngine(base) {
-    let health = await checkMeTubeHealth(base, true);
+    let health = await checkEngineHealth(base, true);
     // An already reachable server handles the user's request itself. Only the
     // idempotent readiness probe is retried across an idle shutdown, never /add.
     if (health.ok || (health.httpStatus && health.httpStatus !== 503)) {
@@ -322,7 +322,7 @@
       } catch {
         return { ok: false, error: '로컬 엔진을 시작할 수 없습니다. 데스크톱 설치와 Firefox의 연결 권한을 확인하세요.' };
       }
-      health = await checkMeTubeHealth(base, true);
+      health = await checkEngineHealth(base, true);
       if (health.ok) {
         return health;
       }
@@ -341,10 +341,10 @@
     return startingEngines.get(base);
   }
 
-  async function sendToMeTube({ item, tabTitle, settings }) {
+  async function sendToEngine({ item, tabTitle, settings }) {
     const effectiveSettings = Object.assign({}, currentSettings, settings || {});
     const base = MediaMatcher.normalizeServerUrl(effectiveSettings.serverUrl);
-    const payload = MediaMatcher.buildMeTubeAddPayload(item, effectiveSettings, tabTitle);
+    const payload = MediaMatcher.buildEngineAddPayload(item, effectiveSettings, tabTitle);
     const ready = await prepareEngine(base);
     if (!ready.ok) {
       return ready;
@@ -363,7 +363,7 @@
       return {
         ok: false,
         code: 'UNREACHABLE',
-        error: err ? err.message : 'MeTube 서버에 연결할 수 없습니다.',
+        error: err ? err.message : '엔진에 연결할 수 없습니다.',
       };
     }
 
@@ -403,8 +403,8 @@
     if (parsed && parsed.status === 'error') {
       return {
         ok: false,
-        code: 'METUBE_ERROR',
-        error: parsed.msg || 'MeTube에서 요청을 처리하지 못했습니다.',
+        code: 'ENGINE_ERROR',
+        error: parsed.msg || '엔진에서 요청을 처리하지 못했습니다.',
       };
     }
 
@@ -459,7 +459,7 @@
     }
   }
 
-  async function getMeTubeHistory(serverUrl) {
+  async function getEngineHistory(serverUrl) {
     const base = MediaMatcher.normalizeServerUrl(serverUrl || currentSettings.serverUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
@@ -521,7 +521,7 @@
       return {
         ok: false,
         code: 'UNREACHABLE',
-        error: err ? err.message : 'MeTube 서버에 연결할 수 없습니다.',
+        error: err ? err.message : '엔진에 연결할 수 없습니다.',
       };
     }
 
@@ -551,12 +551,12 @@
     if (parsed && parsed.status === 'error') {
       return {
         ok: false,
-        error: parsed.msg || 'MeTube가 요청을 처리하지 못했습니다.',
+        error: parsed.msg || '엔진이 요청을 처리하지 못했습니다.',
       };
     }
 
     return parsed?.status === 'ok' ? { ok: true }
-      : { ok: false, error: 'MeTube 서버 응답을 읽을 수 없습니다.' };
+      : { ok: false, error: '엔진 응답을 읽을 수 없습니다.' };
   }
 
   browser.runtime.onMessage.addListener((message) => {
@@ -591,20 +591,20 @@
         activePreview = null;
         return Promise.resolve({ ok: true });
       }
-      case 'checkMeTubeHealth':
-        return checkMeTubeHealth(message.serverUrl);
+      case 'checkEngineHealth':
+        return checkEngineHealth(message.serverUrl);
       case 'prepareEngine':
         return prepareEngine(message.serverUrl);
-      case 'getMeTubeHistory':
-        return getMeTubeHistory(message.serverUrl);
-      case 'deleteMeTubeItem':
+      case 'getEngineHistory':
+        return getEngineHistory(message.serverUrl);
+      case 'deleteEngineItem':
         return postDownloadAction(message.serverUrl, 'delete', {
           ids: [message.url], where: message.where === 'done' ? 'done' : 'queue', delete_files: false,
         });
-      case 'retryMeTubeItem':
+      case 'retryEngineItem':
         return postDownloadAction(message.serverUrl, 'retry', { id: message.url });
-      case 'sendToMeTube':
-        return sendToMeTube(message);
+      case 'sendToEngine':
+        return sendToEngine(message);
       case 'directDownload':
         return directDownload(message);
       default:

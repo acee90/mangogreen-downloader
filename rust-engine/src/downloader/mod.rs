@@ -15,9 +15,11 @@ mod tests;
 mod workspace;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use tokio::sync::watch;
 use url::Url;
 
+use crate::firefox::{self, Jar};
 use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos, url_extension};
 use error::{DownloadError, Result};
 pub use limiter::JobLimiter;
@@ -39,7 +41,7 @@ pub async fn run_download_job(
     let download_dir = state.settings.read().await.download_path();
     let workspace = Workspace::new(&state.config.state_dir, &download_dir);
     let result = tokio::select! {
-        result = download(&state, &url, &req, &download_dir, &workspace) => Some(result),
+        result = download_with_login(&state, &url, &req, &download_dir, &workspace) => Some(result),
         _ = wait_cancelled(&mut cancel_rx) => None,
     };
     workspace.clean().await;
@@ -118,6 +120,43 @@ async fn finish(
     state.persist_done().await;
 }
 
+/// Uses the cookies of Firefox, if the user allows that, for what cannot be had without a login.
+async fn download_with_login(
+    state: &AppState,
+    url: &str,
+    req: &AddRequest,
+    download_dir: &std::path::Path,
+    workspace: &Workspace,
+) -> Result<(PathBuf, u64)> {
+    let first = match download(state, url, req, download_dir, workspace, None).await {
+        Err(e) if e.may_need_login() && !session::has_cookies(req) => e,
+        result => return result,
+    };
+    if !state.settings.read().await.firefox_cookies {
+        return Err(first);
+    }
+    let page = Url::parse(url).map_err(|e| DownloadError::InvalidUrl(e.to_string()))?;
+    let page = (state.find_site)(&page).map_or(page.clone(), |site| site.login_page(&page));
+    let read = state.firefox_cookies;
+    let jar = tokio::task::spawn_blocking(move || read(&page))
+        .await
+        .unwrap_or_else(|e| Err(firefox::CookieError::Unreadable(e.to_string())));
+    let failed = |note: String| Err(DownloadError::LoginFailed(Box::new(first), note));
+    let jar = match jar {
+        Ok(jar) => Arc::new(jar),
+        Err(e) => return failed(e.to_string()),
+    };
+    match download(state, url, req, download_dir, workspace, Some(&jar)).await {
+        // The page for users who are logged in can differ, so the first error says more.
+        Err(e) if e.may_need_login() => failed(if jar.was_used() {
+            "Firefox의 로그인으로도 받지 못했습니다.".to_string()
+        } else {
+            "이 사이트는 아직 Firefox의 로그인을 쓸 수 없습니다.".to_string()
+        }),
+        result => result,
+    }
+}
+
 /// Downloads the URL and returns the finished file and its size.
 async fn download(
     state: &AppState,
@@ -125,6 +164,7 @@ async fn download(
     req: &AddRequest,
     download_dir: &std::path::Path,
     workspace: &Workspace,
+    jar: Option<&Arc<Jar>>,
 ) -> Result<(PathBuf, u64)> {
     tokio::fs::create_dir_all(download_dir)
         .await
@@ -138,13 +178,14 @@ async fn download(
     if media.is_none()
         && let Some(site) = (state.find_site)(&parsed)
     {
-        let session = Session::for_page(state.public_web.clone(), req, &parsed);
+        let session =
+            Session::for_page(state.public_web.clone(), req, &parsed).with_jar(jar.cloned());
         let output = site::download(progress, site, &parsed, &session, req, workspace).await?;
         return publish(workspace, download_dir, &output.stem, &output.ext).await;
     }
 
     let (stem, ext) = derive_base_name_and_ext(url, &req.custom_name_prefix, &req.download_type);
-    let session = Session::for_stream(state.web.clone(), req, &parsed);
+    let session = Session::for_stream(state.web.clone(), req, &parsed).with_jar(jar.cloned());
     let mut kind = media;
     let mut response = None;
     if !matches!(kind.as_deref(), Some("m3u8" | "mpd")) {
@@ -152,7 +193,8 @@ async fn download(
             // Not for files, whose address would have led to the file, and not for pages on this
             // computer or its network.
             Err(DownloadError::WebPage) if kind.is_none() && state.public_web.allows(&parsed) => {
-                let session = Session::for_page(state.public_web.clone(), req, &parsed);
+                let session = Session::for_page(state.public_web.clone(), req, &parsed)
+                    .with_jar(jar.cloned());
                 let site = metube_extractor::ANY_PAGE;
                 let output =
                     match site::download(progress, site, &parsed, &session, req, workspace).await {

@@ -122,7 +122,7 @@ fn host_name(host: &str) -> &str {
     }
 }
 
-fn is_loopback(host: &str) -> bool {
+pub fn is_loopback(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost")
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
@@ -322,6 +322,25 @@ async fn post_settings(
 
     {
         let mut guard = state.settings.write().await;
+        // Checked before anything is changed. Saving other settings must not depend on Firefox.
+        if req.firefox_cookies == Some(true) && !guard.firefox_cookies {
+            let refusal = if state.config.firefox_allowed {
+                crate::firefox::check().err().map(|e| e.to_string())
+            } else {
+                let how = if state.config.download_dir_fixed {
+                    "Docker에서는 .env에 COMPOSE_FILE=compose.yaml:compose.firefox.yaml을 적고 다시 켜세요."
+                } else {
+                    "다른 기기에서도 접속할 수 있게 연 엔진에서는 FIREFOX_DIR를 지정해야 합니다."
+                };
+                Some(format!("이 엔진은 Firefox 쿠키를 쓸 수 없습니다. {how}"))
+            };
+            if let Some(msg) = refusal {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "status": "error", "msg": msg })),
+                );
+            }
+        }
         // The page sends all settings at once, also when this one cannot be changed.
         if let Some(dir) = req.download_dir
             && !state.config.download_dir_fixed
@@ -380,6 +399,10 @@ async fn post_settings(
                 );
             };
             guard.done_retention_mode = valid.to_string();
+        }
+
+        if let Some(enabled) = req.firefox_cookies {
+            guard.firefox_cookies = enabled;
         }
     }
 
@@ -533,6 +556,32 @@ mod tests {
             Some("http://evil.example:8081")
         ));
         assert!(!local("evil.example:8081", None));
+    }
+
+    #[tokio::test]
+    async fn firefox_cookies_stay_off_in_an_open_engine() {
+        let root = std::env::temp_dir().join(format!("metube-open-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut config = Config::from_env();
+        config.host = "0.0.0.0".to_string();
+        config.firefox_allowed = false;
+        config.state_dir = root.clone();
+        let state = AppState::new(config);
+        let request = Request::post("/settings")
+            .header("host", "192.168.0.2")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"firefox_cookies": true, "hls_concurrency": 2}"#,
+            ))
+            .unwrap();
+        let response = build_router(state.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 1000).await;
+        assert!(String::from_utf8_lossy(&body.unwrap()).contains("이 엔진은"));
+        let settings = state.settings.read().await;
+        assert!(!settings.firefox_cookies);
+        assert_ne!(settings.hls_concurrency, 2);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

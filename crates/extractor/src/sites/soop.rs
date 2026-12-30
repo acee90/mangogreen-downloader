@@ -49,6 +49,10 @@ impl Extractor for Soop {
         video_id(url).is_some()
     }
 
+    fn login_page(&self, _: &Url) -> Url {
+        parse("https://vod.sooplive.com/")
+    }
+
     async fn extract(&self, ctx: &Context<'_>, url: &Url) -> Result<MediaInfo> {
         let id = video_id(url).ok_or_else(|| ExtractError::missing("video id"))?;
         let api = parse("https://api.m.sooplive.com/station/video/a/view");

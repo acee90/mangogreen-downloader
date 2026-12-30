@@ -16,7 +16,7 @@ TIMEOUT_SECONDS=300
 command -v jq >/dev/null || { echo "jq가 필요합니다." >&2; exit 1; }
 
 work="$(mktemp -d)"
-HOST=127.0.0.1 PORT="$PORT" DOWNLOAD_DIR="$work" "$BIN" >"$work/engine.log" 2>&1 &
+HOST=127.0.0.1 PORT="$PORT" DOWNLOAD_DIR="$work" STATE_DIR="$work/.metube" "$BIN" >"$work/engine.log" 2>&1 &
 engine=$!
 trap 'kill "$engine" 2>/dev/null || true; wait "$engine" 2>/dev/null || true; rm -rf "$work"' EXIT
 curl -fs --noproxy '*' --retry 20 --retry-connrefused --retry-delay 1 "$API/version" >/dev/null

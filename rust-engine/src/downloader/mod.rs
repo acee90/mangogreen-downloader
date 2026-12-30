@@ -143,7 +143,7 @@ async fn download(
     }
 
     let (stem, ext) = derive_base_name_and_ext(url, &req.custom_name_prefix, &req.download_type);
-    let session = Session::for_stream(state.web.clone(), req);
+    let session = Session::for_stream(state.web.clone(), req, &parsed);
     let mut kind = media;
     let mut response = None;
     if !matches!(kind.as_deref(), Some("m3u8" | "mpd")) {

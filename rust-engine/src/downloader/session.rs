@@ -22,33 +22,68 @@ pub struct Session {
 /// Credentials that only the website itself may see.
 #[derive(Clone)]
 struct Login {
-    page: Url,
+    /// The website's host. Subdomains belong to it, unless it is an IP address.
+    site: String,
+    has_subdomains: bool,
+    secure: bool,
     headers: HeaderMap,
 }
 
 impl Login {
     /// Whether the address is the website's: its host or a subdomain, and not less secure.
     fn covers(&self, url: &Url) -> bool {
-        let (Some(site), Some(host)) = (self.page.host_str(), url.host_str()) else {
+        let Some(host) = url.host_str() else {
             return false;
         };
-        let site = site.strip_prefix("www.").unwrap_or(site);
-        let same_site = host == site
-            || (self.page.domain().is_some()
+        let same_site = host == self.site
+            || (self.has_subdomains
                 && host
-                    .strip_suffix(site)
+                    .strip_suffix(&self.site)
                     .is_some_and(|rest| rest.ends_with('.')));
-        same_site && (url.scheme() == "https" || self.page.scheme() == "http")
+        same_site && (url.scheme() == "https" || !self.secure)
+    }
+
+    fn for_page(page: &Url, headers: HeaderMap) -> Self {
+        let host = page.host_str().unwrap_or("");
+        Self {
+            site: host.strip_prefix("www.").unwrap_or(host).to_string(),
+            has_subdomains: page.domain().is_some(),
+            secure: page.scheme() == "https",
+            headers,
+        }
+    }
+
+    /// Streams often spread over sibling hosts such as `v1.cdn.example` and `v2.cdn.example`.
+    fn for_stream(stream: &Url, headers: HeaderMap) -> Self {
+        let mut login = Self::for_page(stream, headers);
+        if login.has_subdomains
+            && let Some((_, parent)) = login.site.split_once('.')
+            && !is_public_suffix(parent)
+        {
+            login.site = parent.to_string();
+        }
+        login
+    }
+}
+
+/// A guess without the official list: `com` and `co.kr`, but not `example.com`.
+fn is_public_suffix(domain: &str) -> bool {
+    match domain.split_once('.') {
+        None => true,
+        Some((name, country)) => name.len() <= 3 && country.len() == 2,
     }
 }
 
 impl Session {
-    /// For a stream address: the browser sent these headers for exactly this stream.
-    pub fn for_stream(web: Web, req: &AddRequest) -> Self {
+    /// For a stream address: the browser sent these headers for exactly this stream. Cookies
+    /// stay on its website, as in the browser, wherever the playlist leads.
+    pub fn for_stream(web: Web, req: &AddRequest, stream: &Url) -> Self {
+        let mut headers = browser_headers(req);
+        let cookie = headers.remove(COOKIE).map(|value| (COOKIE, value));
         Self {
             web,
-            headers: browser_headers(req),
-            login: None,
+            headers,
+            login: Some(Login::for_stream(stream, cookie.into_iter().collect())),
         }
     }
 
@@ -65,10 +100,7 @@ impl Session {
         Self {
             web,
             headers: pick([USER_AGENT, ACCEPT_LANGUAGE]),
-            login: Some(Login {
-                page: page.clone(),
-                headers: pick([COOKIE, AUTHORIZATION]),
-            }),
+            login: Some(Login::for_page(page, pick([COOKIE, AUTHORIZATION]))),
         }
     }
 
@@ -189,11 +221,10 @@ mod tests {
 
     #[test]
     fn login_stays_on_the_website() {
-        let login = |page: &str| Login {
-            page: Url::parse(page).unwrap(),
-            headers: HeaderMap::new(),
+        let url = |url: &str| Url::parse(url).unwrap();
+        let covers = |page: &str, target: &str| {
+            Login::for_page(&url(page), HeaderMap::new()).covers(&url(target))
         };
-        let covers = |page: &str, url: &str| login(page).covers(&Url::parse(url).unwrap());
         let page = "https://www.video.example/watch";
         assert!(covers(page, "https://www.video.example/api"));
         assert!(covers(page, "https://api.video.example/v1"));
@@ -201,5 +232,16 @@ mod tests {
         assert!(!covers(page, "https://cdn.example/v.mp4"));
         assert!(!covers(page, "https://evilvideo.example/"));
         assert!(!covers("http://1.2.3.4/", "http://9.1.2.3.4.example/"));
+
+        let covers = |stream: &str, target: &str| {
+            Login::for_stream(&url(stream), HeaderMap::new()).covers(&url(target))
+        };
+        let stream = "https://v1.video.example/a.m3u8";
+        assert!(covers(stream, "https://v2.video.example/1.ts"));
+        assert!(!covers(stream, "https://cdn.example/1.ts"));
+        assert!(covers("https://video.co.kr/a", "https://v.video.co.kr/1"));
+        assert!(!covers("https://video.co.kr/a", "https://other.co.kr/1"));
+        assert!(!covers("https://video.com/a", "https://other.com/1"));
+        assert!(!covers("http://10.0.0.1/a", "http://10.0.0.2/1"));
     }
 }

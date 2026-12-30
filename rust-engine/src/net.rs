@@ -23,7 +23,8 @@ impl std::error::Error for InternalAddress {}
 #[derive(Clone)]
 pub struct Web {
     client: Client,
-    public_only: bool,
+    /// `Some` if internal addresses are refused.
+    guard: Option<Guard>,
 }
 
 impl Web {
@@ -31,7 +32,7 @@ impl Web {
     pub fn unrestricted() -> Self {
         Self {
             client: build(base()),
-            public_only: false,
+            guard: None,
         }
     }
 
@@ -40,10 +41,17 @@ impl Web {
     /// With a proxy configured, names are resolved by the proxy, so only literal IP addresses
     /// are checked here.
     pub fn public_only() -> Self {
-        let redirects = redirect::Policy::custom(|attempt| {
+        Self::guarded(Guard {
+            proxies: proxy_hosts().into(),
+        })
+    }
+
+    fn guarded(guard: Guard) -> Self {
+        let for_redirects = guard.clone();
+        let redirects = redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() > 10 {
                 attempt.error("too many redirects")
-            } else if is_internal(attempt.url()) {
+            } else if for_redirects.refuses(attempt.url()) {
                 attempt.error(InternalAddress)
             } else {
                 attempt.follow()
@@ -53,15 +61,15 @@ impl Web {
             client: build(
                 base()
                     .redirect(redirects)
-                    .dns_resolver(Arc::new(PublicResolver)),
+                    .dns_resolver(Arc::new(guard.clone())),
             ),
-            public_only: true,
+            guard: Some(guard),
         }
     }
 
     pub fn request(&self, method: Method, url: &Url) -> Result<RequestBuilder, InternalAddress> {
         // An IP address in the URL never reaches the resolver.
-        if self.public_only && is_internal(url) {
+        if self.guard.as_ref().is_some_and(|guard| guard.refuses(url)) {
             return Err(InternalAddress);
         }
         Ok(self.client.request(method, url.clone()))
@@ -84,13 +92,47 @@ fn build(builder: ClientBuilder) -> Client {
     builder.build().expect("failed to build reqwest client")
 }
 
-struct PublicResolver;
+#[derive(Clone)]
+struct Guard {
+    /// The proxy's own name is resolved here too, and a proxy is usually local. Websites must
+    /// not name these hosts themselves.
+    proxies: Arc<[String]>,
+}
 
-impl Resolve for PublicResolver {
+impl Guard {
+    fn is_proxy(&self, host: &str) -> bool {
+        self.proxies.iter().any(|p| p.eq_ignore_ascii_case(host))
+    }
+
+    fn refuses(&self, url: &Url) -> bool {
+        is_internal(url) || url.domain().is_some_and(|host| self.is_proxy(host))
+    }
+}
+
+/// The hosts of the proxies that reqwest takes from the environment.
+fn proxy_hosts() -> Vec<String> {
+    ["http_proxy", "https_proxy", "all_proxy"]
+        .iter()
+        .flat_map(|name| [name.to_string(), name.to_uppercase()])
+        .filter_map(|name| proxy_host(&std::env::var(name).ok()?))
+        .collect()
+}
+
+fn proxy_host(proxy: &str) -> Option<String> {
+    let url = if proxy.contains("://") {
+        Url::parse(proxy)
+    } else {
+        Url::parse(&format!("http://{proxy}"))
+    };
+    url.ok()?.host_str().map(str::to_string)
+}
+
+impl Resolve for Guard {
     fn resolve(&self, name: Name) -> Resolving {
+        let is_proxy = self.is_proxy(name.as_str());
         Box::pin(async move {
             let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let public: Vec<SocketAddr> = found.filter(|a| is_public(a.ip())).collect();
+            let public: Vec<SocketAddr> = found.filter(|a| is_proxy || is_public(a.ip())).collect();
             if public.is_empty() {
                 return Err(InternalAddress.into());
             }
@@ -177,9 +219,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_local_proxy_is_used_but_is_no_target() {
+        assert_eq!(proxy_host("proxy.lan:80").as_deref(), Some("proxy.lan"));
+        assert_eq!(proxy_host("http://u:p@a.b/").as_deref(), Some("a.b"));
+        let guard = Guard {
+            proxies: ["localhost".to_string()].into(),
+        };
+        assert!(guard.resolve("localhost".parse().unwrap()).await.is_ok());
+        let url = Url::parse("http://LOCALHOST:3128/").unwrap();
+        assert!(Web::guarded(guard).request(Method::GET, &url).is_err());
+    }
+
+    #[tokio::test]
     async fn names_of_internal_hosts_are_refused() {
         let url = Url::parse("http://localhost:1/").unwrap();
-        let request = Web::public_only().request(Method::GET, &url).unwrap();
+        let guard = Guard { proxies: [].into() };
+        let request = Web::guarded(guard).request(Method::GET, &url).unwrap();
         let error = request.send().await.unwrap_err();
         let mut source = std::error::Error::source(&error);
         while let Some(cause) = source {

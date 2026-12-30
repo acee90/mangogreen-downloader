@@ -162,7 +162,8 @@ pub fn formats(text: &str, base_url: &Url) -> Vec<Format> {
     let mut formats: Vec<Format> = Vec::new();
     for variant in &master.variants {
         let (video, mut audio) = parse_codecs(variant.codecs.as_deref());
-        if let Some(url) = master.separate_audio(variant) {
+        let sound = master.separate_audio(variant);
+        if let Some(url) = sound {
             let codec = std::mem::replace(&mut audio, Codec::None);
             // Variants usually share the track.
             if !formats.iter().any(|f| f.url == url) {
@@ -186,6 +187,7 @@ pub fn formats(text: &str, base_url: &Url) -> Vec<Format> {
             bitrate: Some(variant.bandwidth).filter(|b| *b > 0),
             video,
             audio,
+            sound: sound.map(str::to_string),
             ..Format::default()
         });
     }
@@ -198,7 +200,7 @@ pub(crate) fn parse_codecs(list: Option<&str>) -> (Codec, Codec) {
         "avc", "hvc", "hev", "dvh", "dva", "vp8", "vp08", "vp9", "vp09", "av01",
     ];
     const AUDIO: &[&str] = &[
-        "mp4a", "ac-3", "ec-3", "ac-4", "opus", "flac", "alac", "mp3",
+        "mp4a", "ac-3", "ec-3", "ac-4", "opus", "vorbis", "flac", "alac", "mp3",
     ];
     let codecs: Vec<&str> = list.unwrap_or("").split(',').map(str::trim).collect();
     let find = |prefixes: &[&str]| {

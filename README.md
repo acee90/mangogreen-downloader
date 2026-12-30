@@ -25,7 +25,7 @@
 | :--- | :--- |
 | **🔍 실시간 스트림 스니핑** | Firefox 사이드바(`MeTube Media Sniffer`)가 탭에서 재생 중인 HLS(`.m3u8`), DASH(`.mpd`), MP4/WebM, 오디오 스트림을 자동 감지합니다. |
 | **🖼️ 썸네일 & 메타데이터 미리보기** | 감지된 스트림의 썸네일, 해상도, 재생 시간, 용량 및 전달될 헤더(`Referer`, `Cookie`, `Auth`)를 사이드바에서 바로 확인합니다. |
-| **⚡ 초경량 Rust HLS 엔진** | Python/`yt-dlp` 설치 없이 엔진과 약 3.5MB짜리 전용 `ffmpeg`만으로 동작하며, 멀티스레드 세그먼트 병렬 다운로드, AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 무손실 병합을 지원합니다. |
+| **⚡ 초경량 Rust HLS 엔진** | Python/`yt-dlp` 설치 없이 엔진과 약 4MB짜리 전용 `ffmpeg`만으로 동작하며, 멀티스레드 세그먼트 병렬 다운로드, AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 무손실 병합을 지원합니다. |
 | **🛡️ 헤더 자동 전달 & CDN 호환** | 브라우저 요청의 `Referer`, `Origin`, `Cookie`, `User-Agent`, `Authorization`을 엔진에 전달하며, HTTP/1.1 Title-Case 헤더 직렬화로 Cloudflare 등 CDN 차단을 회피합니다. |
 | **🖥️ 네이티브 데스크톱 통합** | Tauri 데스크톱 앱(`metube-desktop`), 시스템 트레이, Firefox Native Messaging 연동을 통해 브라우저에서 클릭 시 백그라운드 엔진을 자동 기동합니다. |
 

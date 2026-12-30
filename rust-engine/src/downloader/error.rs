@@ -9,7 +9,6 @@ use crate::net::InternalAddress;
 pub enum DownloadError {
     InvalidUrl(String),
     WebPage,
-    DashUnsupported,
     Http(StatusCode),
     /// The connection failed, timed out or broke off.
     Network(String),
@@ -50,6 +49,8 @@ impl From<ExtractError> for DownloadError {
                 StatusCode::from_u16(status).map_or(Self::Extract(e), Self::Http)
             }
             ExtractError::Network(e) => Self::Network(e),
+            ExtractError::Live => Self::LiveUnsupported,
+            ExtractError::Drm => Self::EncryptionUnsupported("DRM".to_string()),
             e => Self::Extract(e),
         }
     }
@@ -79,7 +80,6 @@ impl fmt::Display for DownloadError {
             Self::WebPage => f.write_str(
                 "영상 파일이 아니라 웹페이지 주소입니다. 브라우저 확장이 감지한 스트림 주소를 사용하세요.",
             ),
-            Self::DashUnsupported => f.write_str("DASH(.mpd) 스트림은 아직 지원하지 않습니다."),
             Self::Http(status) => {
                 let hint = match status.as_u16() {
                     401 | 403 => {
@@ -112,7 +112,11 @@ impl fmt::Display for DownloadError {
                     f,
                     "페이지를 분석하지 못했습니다. 사이트 구조가 바뀌었을 수 있습니다 ({what})."
                 ),
-                ExtractError::Http(_) | ExtractError::Network(_) => write!(f, "{e}"),
+                // Converted to other errors above.
+                ExtractError::Http(_)
+                | ExtractError::Network(_)
+                | ExtractError::Live
+                | ExtractError::Drm => write!(f, "{e}"),
             },
             Self::NoPlayableStream => f.write_str("재생 가능한 영상을 찾지 못했습니다."),
             Self::EmptyPlaylist => f.write_str("HLS 세그먼트가 비어 있습니다."),

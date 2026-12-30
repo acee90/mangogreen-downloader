@@ -68,8 +68,8 @@ fn title(info: &MediaInfo, prefix: &str) -> String {
         .unwrap_or_else(|| "video".to_string())
 }
 
-/// Returns the extension of the finished file.
-async fn save(
+/// Downloads and joins the formats. Returns the extension of the finished file.
+pub async fn save(
     progress: Progress<'_>,
     session: &Session,
     choice: &Choice<'_>,
@@ -166,12 +166,16 @@ async fn fetch(
     workspace: &Workspace,
 ) -> Result<Vec<PathBuf>> {
     let session = session.for_format(format);
-    match format.protocol {
+    match &format.protocol {
         Protocol::Http => {
             let path = workspace.dir().await?.join(format!("{index}.media"));
             let resp = direct::open(&session, &format.url).await?;
             direct::download(progress, &session, &format.url, resp, &path).await?;
             Ok(vec![path])
+        }
+        Protocol::Segments(playlist) => {
+            let playlists = vec![hls::usable(playlist.clone())?];
+            hls::download_tracks(progress, &session, playlists, index * 2, workspace).await
         }
         Protocol::Hls => {
             let source = hls::Source {

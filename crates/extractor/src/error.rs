@@ -7,6 +7,10 @@ pub enum ExtractError {
     Unsupported(String),
     LoginRequired,
     GeoRestricted,
+    /// A broadcast that has not ended.
+    Live,
+    /// Encrypted in a way that only licensed players can undo.
+    Drm,
     /// Deleted, or never there.
     NotFound,
     /// Any other error status.
@@ -41,6 +45,8 @@ impl fmt::Display for ExtractError {
             Self::Unsupported(what) => write!(f, "not supported: {what}"),
             Self::LoginRequired => f.write_str("login required"),
             Self::GeoRestricted => f.write_str("not available in this region"),
+            Self::Live => f.write_str("live broadcast"),
+            Self::Drm => f.write_str("protected by DRM"),
             Self::NotFound => f.write_str("media not found"),
             Self::Http(status) => write!(f, "HTTP {status}"),
             Self::Network(e) => write!(f, "network error: {e}"),

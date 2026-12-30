@@ -97,7 +97,7 @@ fn rank(format: &Format) -> impl Ord + use<> {
         codec,
         // One plain file is the least work.
         format.audio != Codec::None,
-        format.protocol == Protocol::Http,
+        matches!(format.protocol, Protocol::Http),
         format.bitrate,
     )
 }

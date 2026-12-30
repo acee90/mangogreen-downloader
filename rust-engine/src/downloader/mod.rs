@@ -139,32 +139,33 @@ async fn download(
     {
         let session = Session::for_page(state.public_web.clone(), req, &parsed);
         let output = site::download(progress, site, &parsed, &session, req, workspace).await?;
-        let file = workspace
-            .publish(download_dir, &output.stem, &output.ext)
-            .await?;
-        let meta = tokio::fs::metadata(&file)
-            .await
-            .map_err(|e| DownloadError::Io("파일 확인", e))?;
-        return Ok((file, meta.len()));
+        return publish(workspace, download_dir, &output.stem, &output.ext).await;
     }
 
     let (stem, ext) = derive_base_name_and_ext(url, &req.custom_name_prefix, &req.download_type);
     let session = Session::for_stream(state.web.clone(), req);
-    if media.as_deref() == Some("mpd") {
-        return Err(DownloadError::DashUnsupported);
-    }
+    let mut kind = media;
     let mut response = None;
-    if media.as_deref() != Some("m3u8") {
+    if !matches!(kind.as_deref(), Some("m3u8" | "mpd")) {
         let resp = direct::open(&session, url).await?;
-        if !direct::content_type(&resp).contains("mpegurl") {
+        if direct::is_dash(&direct::content_type(&resp)) {
+            kind = Some("mpd".to_string());
+        } else if !direct::is_playlist(&resp) {
             response = Some(resp);
         }
     }
 
-    let (size, ext) = match response {
+    let ext = match response {
         Some(resp) => {
-            let size = direct::download(progress, &session, url, resp, workspace.part()).await?;
-            (size, ext.as_str())
+            direct::download(progress, &session, url, resp, workspace.part()).await?;
+            ext
+        }
+        None if kind.as_deref() == Some("mpd") => {
+            let (text, base) = fetch::text(&session, url).await?;
+            let formats = metube_extractor::dash::formats(&text, &base)?;
+            let choice = select::select(&formats, &req.quality, audio_only)
+                .ok_or(DownloadError::NoPlayableStream)?;
+            site::save(progress, &session, &choice, audio_only, workspace).await?
         }
         None => {
             let source = hls::Source {
@@ -172,12 +173,24 @@ async fn download(
                 quality: &req.quality,
                 audio_only,
             };
-            let size = hls::download(progress, &session, source, workspace).await?;
-            (size, if audio_only { "m4a" } else { "mp4" })
+            hls::download(progress, &session, source, workspace).await?;
+            if audio_only { "m4a" } else { "mp4" }.to_string()
         }
     };
-    let file = workspace.publish(download_dir, &stem, ext).await?;
-    Ok((file, size))
+    publish(workspace, download_dir, &stem, &ext).await
+}
+
+async fn publish(
+    workspace: &Workspace,
+    dir: &std::path::Path,
+    stem: &str,
+    ext: &str,
+) -> Result<(PathBuf, u64)> {
+    let meta = tokio::fs::metadata(workspace.part())
+        .await
+        .map_err(|e| DownloadError::Io("파일 확인", e))?;
+    let file = workspace.publish(dir, stem, ext).await?;
+    Ok((file, meta.len()))
 }
 
 /// Whether the address is a stream or a file itself, so that no website has to be asked.

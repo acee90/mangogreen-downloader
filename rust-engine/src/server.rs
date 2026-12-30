@@ -46,7 +46,6 @@ pub fn build_router(state: AppState) -> Router {
         .route("/resume", post(post_resume))
         .route("/settings", get(get_settings).post(post_settings))
         .route("/file", get(get_file))
-        .route("/open-folder", post(post_open_folder))
         .with_state(state.clone())
         .merge(login)
         .layer(middleware::from_fn_with_state(
@@ -184,7 +183,6 @@ async fn get_version(State(state): State<AppState>, headers: HeaderMap) -> impl 
         "version": VERSION,
         "has_password": state.auth.is_on(),
         "yt-dlp": "rust-hls",
-        "can_open_folder": can_open_folder(),
         "download_dir_fixed": state.config.download_dir_fixed,
         "host_download_dir": state.config.host_download_dir,
     }))
@@ -577,24 +575,6 @@ fn content_disposition(name: &str) -> String {
     format!("attachment; filename*=UTF-8''{encoded}")
 }
 
-/// False in a container or on a server, where there is no desktop to show a folder on.
-fn can_open_folder() -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("xdg-open").is_file()))
-}
-
-async fn post_open_folder(State(state): State<AppState>) -> impl IntoResponse {
-    let dir = state.settings.read().await.download_path();
-    let _ = tokio::fs::create_dir_all(&dir).await;
-    match tokio::process::Command::new("xdg-open").arg(&dir).spawn() {
-        Ok(_) => (StatusCode::OK, Json(json!({ "status": "ok" }))),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "status": "error", "msg": format!("폴더 열기 실패: {e}") })),
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -823,7 +803,6 @@ mod tests {
             ("POST", "/pause"),
             ("POST", "/resume"),
             ("POST", "/settings"),
-            ("POST", "/open-folder"),
             ("POST", "/logout"),
         ] {
             let (status, ..) = send(method, path, "", "{}").await;

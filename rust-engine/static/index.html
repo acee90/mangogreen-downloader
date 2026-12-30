@@ -498,7 +498,6 @@
         </div>
         <span id="healthBadge" class="badge">연결 확인 중…</span>
       </div>
-      <button id="openFolderBtn" type="button" class="btn hidden">저장 폴더 열기</button>
     </header>
 
     <form id="loginForm" class="settings-panel login hidden">
@@ -656,7 +655,6 @@
       'use strict';
 
       const healthBadge = document.getElementById('healthBadge');
-      const openFolderBtn = document.getElementById('openFolderBtn');
       const addForm = document.getElementById('addForm');
       const addUrlInput = document.getElementById('addUrlInput');
       const addPrefixInput = document.getElementById('addPrefixInput');
@@ -692,7 +690,6 @@
         if (loggedOut) return;
         loggedOut = true;
         document.getElementById('content').classList.add('hidden');
-        openFolderBtn.classList.add('hidden');
         loginForm.classList.remove('hidden');
         healthBadge.className = 'badge';
         healthBadge.textContent = '로그인 필요';
@@ -740,9 +737,7 @@
       });
 
       const QUALITY_KEY = 'metube.quality';
-      // Files can be fetched where the folder cannot be opened: on another device or from a container.
       const onThisComputer = /^(localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname);
-      let offerFiles = !onThisComputer;
       document.getElementById('loginNeedsHttps').classList.toggle('hidden', onThisComputer || location.protocol === 'https:');
       let lastDone = null;
       // The folder outside the container, which the user knows it by.
@@ -1079,7 +1074,7 @@
             actions.appendChild(extensionBtn);
           }
 
-          if (!isErr && entry.filename && offerFiles) {
+          if (!isErr && entry.filename) {
             const fileLink = document.createElement('a');
             fileLink.className = 'btn btn-sm btn-primary';
             fileLink.textContent = '내려받기';
@@ -1140,7 +1135,7 @@
           healthBadge.textContent = '실행 중';
           if (pressing) return;
           renderQueue(queue);
-          const doneState = JSON.stringify([offerFiles, done]);
+          const doneState = JSON.stringify(done);
           if (doneState !== lastDone) {
             renderDone(done);
             lastDone = doneState;
@@ -1279,14 +1274,6 @@
         }
       });
 
-      openFolderBtn.addEventListener('click', () => {
-        api('/open-folder', { method: 'POST' })
-          .then(async (res) => {
-            if (!res.ok) showAlert((await res.json()).msg || '폴더 열기 실패', true);
-          })
-          .catch((err) => showAlert(`폴더 열기 실패: ${err.message}`, true));
-      });
-
       async function loadAbilities() {
         try {
           const version = await (await api('/version')).json();
@@ -1295,8 +1282,6 @@
             return;
           }
           logoutBtn.classList.toggle('hidden', version.has_password !== true);
-          const canOpen = onThisComputer && version.can_open_folder === true;
-          openFolderBtn.classList.toggle('hidden', !canOpen);
           if (version.download_dir_fixed === true) {
             downloadDirInput.disabled = true;
             document.getElementById('presetRow').classList.add('hidden');
@@ -1315,7 +1300,6 @@
               '를 다시 실행하세요.'
             );
           }
-          offerFiles = !canOpen;
         } catch {
           // Keep what the address told.
         }

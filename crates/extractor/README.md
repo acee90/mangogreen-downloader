@@ -29,10 +29,9 @@
 - 두 달 넘게 깨져 있는 사이트는 등록을 빼고 지원 목록에서 지웁니다.
 
 ## 수정 배포
-추출기는 엔진 바이너리에 들어 있어서, 고치면 엔진을 다시 빌드해야 합니다. `rust-engine/build-ffmpeg.sh`가 바뀌었을 때만 그 스크립트도 다시 실행합니다.
+추출기는 엔진 바이너리에 들어 있어서, 고치면 엔진을 다시 빌드해야 합니다.
 
 ```bash
-git pull
-(cd rust-engine && cargo build --release && ./check-sites.sh)
-pkill mangogreen-engi   # 다음 다운로드 때 새 엔진이 켜집니다
+(cd rust-engine && cargo build --release && ./check-sites.sh)   # 사이트 확인
+./mangogreen setup                                              # Docker에 설치한 엔진에 적용
 ```

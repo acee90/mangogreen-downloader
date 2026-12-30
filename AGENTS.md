@@ -7,8 +7,7 @@ The product is **MangoGreen Downloader**, a sibling of MangoGreen Subtitle: the 
 its web page, Docker image and Firefox extension. "MeTube" below means the original Python and
 Angular code in `app/` and `ui/`, which will be removed. Keep these old names, because existing
 installations depend on them: the state folder `.metube`, the extension ID
-`metube-sniffer@local`, the native messaging host `org.metube.engine` and the fallbacks for
-`METUBE_*` in `compose.yaml`.
+`metube-sniffer@local` and the fallbacks for `METUBE_*` in `compose.yaml`.
 
 ## Project scope — read this before planning a feature
 

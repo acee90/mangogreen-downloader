@@ -10,7 +10,7 @@
 
 <p>
   <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Axum%20%2B%20Reqwest-orange?style=flat-square" alt="Rust Engine" />
-  <img src="https://img.shields.io/badge/Desktop-Tauri-24C8DB?style=flat-square" alt="Tauri" />
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square" alt="Docker" />
   <img src="https://img.shields.io/badge/Extension-Firefox%20MV2-FF7139?style=flat-square" alt="Firefox Extension" />
   <img src="https://img.shields.io/badge/Secrets-Infisical-7C3AED?style=flat-square" alt="Infisical" />
 </p>
@@ -29,7 +29,7 @@
 | **🖼️ 썸네일 & 메타데이터 미리보기** | 감지된 스트림의 썸네일, 해상도, 재생 시간, 용량 및 전달될 헤더(`Referer`, `Cookie`, `Auth`)를 사이드바에서 바로 확인합니다. |
 | **⚡ 초경량 Rust HLS 엔진** | Python/`yt-dlp` 설치 없이 엔진과 약 4MB짜리 전용 `ffmpeg`만으로 동작하며, 멀티스레드 세그먼트 병렬 다운로드, AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 무손실 병합을 지원합니다. |
 | **🛡️ 헤더 자동 전달 & CDN 호환** | 브라우저 요청의 `Referer`, `Origin`, `Cookie`, `User-Agent`, `Authorization`을 엔진에 전달하며, HTTP/1.1 Title-Case 헤더 직렬화로 Cloudflare 등 CDN 차단을 회피합니다. |
-| **🖥️ 네이티브 데스크톱 통합** | Tauri 데스크톱 앱(`metube-desktop`), 시스템 트레이, Firefox Native Messaging 연동을 통해 브라우저에서 클릭 시 백그라운드 엔진을 자동 기동합니다. |
+| **🐳 Docker 하나로 설치** | 엔진, 웹 화면, 전용 `ffmpeg`이 약 10MB짜리 이미지 하나에 들어 있습니다. 한 번 켜 두면 PC와 휴대폰의 브라우저에서 같은 화면을 씁니다. |
 
 ---
 
@@ -37,12 +37,11 @@
 
 ```mermaid
 flowchart LR
-  FF["Firefox 브라우저\n(MangoGreen Downloader 확장)"] -->|"스트림 감지 + 헤더 추출"| NM["Native Messaging\n(org.metube.engine)"]
-  NM -->|"미실행 시 자동 기동"| RE["Rust 다운로드 엔진\n(127.0.0.1:8081)"]
-  FF -->|"POST /add (URL + Headers)"| RE
+  FF["Firefox 브라우저\n(MangoGreen Downloader 확장)"]
+  FF -->|"스트림 주소 + 헤더"| RE["Rust 다운로드 엔진\n(127.0.0.1:8081)"]
   RE -->|"병렬 세그먼트 수신 & 복호화"| FFmpeg["ffmpeg 무손실 병합"]
   FFmpeg -->|"MP4 / M4A 저장"| DL["~/Downloads/mangogreen"]
-  DT["Tauri 데스크톱 / 트레이\n(metube-desktop)"] --- RE
+  WEB["웹 화면\n(PC, 휴대폰 브라우저)"] -->|"페이지 주소"| RE
 ```
 
 ---
@@ -51,13 +50,11 @@ flowchart LR
 
 | 경로 | 역할 |
 | :--- | :--- |
-| [`rust-engine/`](rust-engine) | 순수 Rust(`axum` + `tokio` + `reqwest`) 기반 HLS/직접 스트림 다운로드 엔진, 내장 웹 GUI (`127.0.0.1:8081`), Firefox Native Messaging 호스트 |
+| [`rust-engine/`](rust-engine) | 순수 Rust(`axum` + `tokio` + `reqwest`) 기반 HLS/직접 스트림 다운로드 엔진, 내장 웹 화면 (`127.0.0.1:8081`), Docker 이미지 |
+| [`mangogreen`](mangogreen) · [`compose.yaml`](compose.yaml) | 설치, 업데이트, 진단 명령과 Docker 설정 |
 | [`crates/extractor/`](crates/extractor) | 웹페이지 주소에서 영상 스트림을 찾는 추출기 크레이트 (유튜브, Vimeo, Dailymotion, Reddit 등) |
-| [`desktop-tauri/`](desktop-tauri) | 로컬 엔진 수명 주기와 시스템 트레이를 관리하는 Tauri 데스크톱 앱 (`metube-desktop`) |
 | [`extension-firefox/`](extension-firefox) | Firefox 사이드바 미디어 스니퍼 확장(`manifest.json` MV2) 및 AMO 서명/배포 스크립트(`release-amo.sh`) |
-| [`tray/`](tray) | 데스크톱 런처(`tray/metube_app.sh`) |
-| [`install-desktop-app.sh`](install-desktop-app.sh) | `~/.local/share/applications/metube.desktop` 및 Firefox Native Messaging 매니페스트 등록 스크립트 |
-| [`app/`](app) · [`ui/`](ui) | 업스트림 MeTube(`alexta69/metube`) Python/Angular 원본 및 데스크톱 서비스 연동 수정분 |
+| [`app/`](app) · [`ui/`](ui) | 업스트림 MeTube(`alexta69/metube`) Python/Angular 원본. 지울 예정 |
 
 ---
 
@@ -83,37 +80,8 @@ https://github.com/acee90/video-downloader 를 ~/mangogreen-downloader 에 클�
 ./mangogreen doctor    # 문제가 있는지 확인
 ```
 
-### 1. Rust 다운로드 엔진 빌드
-```bash
-cd rust-engine
-cargo build --release
-./build-ffmpeg.sh   # 전용 ffmpeg 빌드 (시스템 ffmpeg이 있으면 생략 가능)
-```
-
-### 2. Tauri 데스크톱 앱 빌드 (선택)
-```bash
-cd desktop-tauri
-cargo build --release
-```
-
-### 3. 데스크톱 앱 & Firefox Native Messaging 등록
-```bash
-./install-desktop-app.sh
-```
-
-### 4. 단독 실행 (웹 GUI / API)
-```bash
-./rust-engine/start-rust-engine.sh
-```
-이름을 바꾸기 전(`metube-rust-engine`)에 설치했다면 `pkill -f metube-rust-engine`으로 이전 엔진을 끄고 1~3을 한 번 다시 실행하세요.
-
-실행 후 `http://127.0.0.1:8081` 또는 Firefox 사이드바(`Alt+Shift+M`)에서 바로 사용할 수 있습니다.
-
-### 5. Docker로 실행 (앱 대신)
-```bash
-docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸립니다
-```
-`http://127.0.0.1:8081`과 Firefox 확장에서 바로 사용할 수 있고, 파일은 `~/Downloads/mangogreen`에 저장됩니다. 업데이트는 `git pull && ./mangogreen setup`입니다.
+### Docker 설정
+`./mangogreen setup`이 끝나면 `http://127.0.0.1:8081`과 Firefox 확장에서 바로 사용할 수 있고, 파일은 `~/Downloads/mangogreen`에 저장됩니다. 업데이트는 `git pull && ./mangogreen setup`입니다.
 
 값은 저장소 루트의 `.env` 파일로 바꿉니다.
 
@@ -141,7 +109,7 @@ MANGOGREEN_PASSWORD='여덟 글자 이상의 비밀번호'
 
 #### 로그인이 필요한 영상은 Firefox 확장으로
 
-주소만으로 안 받아지거나 로그인해야 보이는 영상은 Firefox 쿠키 설정보다 [확장](extension-firefox)을 권합니다. 재생 중인 영상을 찾아 로그인 정보와 함께 엔진으로 보냅니다. 엔진이 다른 컴퓨터에 있으면 https일 때만 로그인 정보를 보냅니다. 설치 방법은 웹 화면의 **Firefox 확장** 탭에 있습니다. 컨테이너가 켜져 있으면 데스크톱 앱 등록(`install-desktop-app.sh`)은 필요 없습니다.
+주소만으로 안 받아지거나 로그인해야 보이는 영상은 Firefox 쿠키 설정보다 [확장](extension-firefox)을 권합니다. 재생 중인 영상을 찾아 로그인 정보와 함께 엔진으로 보냅니다. 엔진이 다른 컴퓨터에 있으면 https일 때만 로그인 정보를 보냅니다. 설치 방법은 웹 화면의 **Firefox 확장** 탭에 있습니다. 
 
 #### 저장 폴더 바꾸기
 
@@ -158,7 +126,26 @@ MANGOGREEN_DIR="/home/me/Videos/mangogreen"
 UUID=<디스크 UUID> /mnt/data ext4 defaults,nofail,x-systemd.before=docker.service 0 2
 ```
 
-데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요. 이름을 바꾸기 전에 `~/Downloads/metube`에 받았다면 한 번은 `./mangogreen setup`으로 업데이트하세요. 폴더 이름을 `~/Downloads/mangogreen`으로 바꿔 파일과 기록을 이어 쓰고, 이전 컨테이너(`metube-engine`)도 정리합니다. Docker 없이 쓴다면 엔진을 끄고 `mv ~/Downloads/metube ~/Downloads/mangogreen`을 실행한 뒤, 웹 화면 설정의 저장 폴더를 확인하세요. `.env`의 `METUBE_*` 값은 계속 쓸 수 있습니다.
+### 이전 데스크톱 앱 지우기
+데스크톱 앱과 트레이는 없어졌습니다. `install-desktop-app.sh`로 설치했다면 받는 중인 영상이 없을 때 앱과 엔진을 끄고 등록한 파일을 지운 뒤 `./mangogreen setup`을 실행하세요. 받은 파일과 기록은 그대로 이어집니다.
+
+```bash
+pkill -x metube-desktop; pkill -f 'release/(mangogreen|metube-rust)-engine'
+rm -f ~/.local/share/applications/metube.desktop ~/.mozilla/native-messaging-hosts/org.metube.engine.json
+```
+
+앱에서 저장 폴더를 바꿨다면 `.env`에 `MANGOGREEN_DIR=그 폴더`를 먼저 적으세요. 저장소의 `desktop-tauri/target`에 남은 빌드 파일(몇 GB)은 지워도 됩니다.
+
+### Docker 없이 실행
+Rust, C 컴파일러, `make`가 필요합니다. 개발할 때 쓰는 방법입니다.
+
+```bash
+(cd rust-engine && cargo build --release && ./build-ffmpeg.sh)
+./rust-engine/start-rust-engine.sh
+```
+
+### 이름을 바꾸기 전에 설치했다면
+이름을 바꾸기 전에 `~/Downloads/metube`에 받았다면 한 번은 `./mangogreen setup`으로 업데이트하세요. 폴더 이름을 `~/Downloads/mangogreen`으로 바꿔 파일과 기록을 이어 쓰고, 이전 컨테이너(`metube-engine`)도 정리합니다. Docker 없이 쓴다면 엔진을 끄고 `mv ~/Downloads/metube ~/Downloads/mangogreen`을 실행한 뒤, 웹 화면 설정의 저장 폴더를 확인하세요. `.env`의 `METUBE_*` 값은 계속 쓸 수 있습니다.
 
 ---
 

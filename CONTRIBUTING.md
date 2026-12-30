@@ -76,15 +76,11 @@ uv run pytest app/tests/
 
 ## Documentation
 
-Documentation lives in three places, and a change goes where its kind of content
+Documentation lives in a few places, and a change goes where its kind of content
 lives:
 
-- **[README.md](README.md)** — what MeTube is, the quick start, and the environment
-  variable reference: one table row per variable, a sentence or two at most. A new
-  environment variable gets its row in the same pull request that adds it. The README
-  is also the Docker Hub page, which caps it at 25,000 bytes, so anything that needs
-  more room goes in the wiki and is linked from the row.
-- **The [wiki](https://github.com/alexta69/metube/wiki)** — guides, recipes,
-  integrations, and troubleshooting. GitHub wikis don't take pull requests: to add or
-  fix a page, open an issue with the text, and it will be added with attribution.
+- **[README.md](README.md)** — the user guide: installing with Docker, use, settings and
+  troubleshooting. A new setting gets one table row there and an explained line in
+  [.env.example](.env.example) in the same pull request.
+- **[docs/](docs)** — the guide for AI agents, and moving from old versions.
 - **This file** — how to contribute and build.

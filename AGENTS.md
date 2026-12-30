@@ -7,8 +7,7 @@ The product is **MangoGreen Downloader**, a sibling of MangoGreen Subtitle: the 
 its web page, Docker image and Firefox extension. "MeTube" below means the original Python and
 Angular code in `app/` and `ui/`, which will be removed. Keep these old names, because existing
 installations depend on them: the state folder `.metube`, the extension ID
-`metube-sniffer@local`, the native messaging host `org.metube.engine` and the fallbacks for
-`METUBE_*` in `compose.yaml`.
+`metube-sniffer@local` and the fallbacks for `METUBE_*` in `compose.yaml`.
 
 ## Project scope — read this before planning a feature
 
@@ -61,23 +60,16 @@ README.
 
 ## Documentation: where content goes
 
-The README is synced verbatim to Docker Hub, which rejects descriptions over
-**25,000 bytes** (check with `wc -c README.md`). Rather than trimming prose to fit,
-each kind of content has one home:
-
-- **README.md** — what MeTube is, the quick start, and the environment variable
-  reference: **one table row per variable**, a sentence or two at most. A variable
-  that needs more explanation gets a section in a wiki guide, linked from its row.
-  No free-text paragraphs in the configuration section. A PR that adds an env var
-  adds its row in the same diff.
-- **Wiki** (<https://github.com/alexta69/metube/wiki>, a separate git repository:
-  `https://github.com/alexta69/metube.wiki.git`) — guides, concepts, recipes,
-  integrations, and troubleshooting. Explanations of behavior go here.
+- **README.md** — the user guide, in Korean and for beginners: installing with Docker, use, settings
+  and troubleshooting. Settings are **one table row per variable**, a sentence or two at most.
+- **.env.example** — the same variables with an explanation, all commented out. `./mangogreen setup`
+  copies it to `.env`. A PR that adds a variable to `compose.yaml` adds it here and to the README.
+- **rust-engine/README.md** — the engine without Docker and its environment variables.
+- **docs/ai-agent.md** — for agents that install and repair; **docs/upgrade.md** — moving from old versions.
 - **CONTRIBUTING.md** — the scope summary for humans, the feature request policy,
   and building and testing locally.
 
-Links in README.md must be absolute URLs: on Docker Hub, relative links break. If the
-README passes 15,000 bytes, something in it belongs in the wiki.
+The README isn't published to Docker Hub, so relative links are fine.
 
 ## Tech stack
 

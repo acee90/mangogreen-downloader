@@ -5,6 +5,7 @@
   const MAX_PENDING_REQUESTS = 500;
   const MAX_SENT_PAYLOADS = 50;
   const HEALTH_TIMEOUT_MS = 3000;
+  const ACTION_TIMEOUT_MS = 15000;
   const PREVIEW_TTL_MS = 10 * 60 * 1000;
 
   let currentSettings = Object.assign({}, MediaMatcher.DEFAULT_SETTINGS);
@@ -12,7 +13,6 @@
   const pendingRequests = new Map();
   const tabMedia = new Map();
   const tabLastPageKey = new Map();
-  const startingEngines = new Map();
   // Kept in memory only, so that a failed download can be sent again with its headers.
   const sentPayloads = new Map();
   let lastCompleted = null;
@@ -306,23 +306,26 @@
   });
 
   function connectionFailure(base, error, hasResponse) {
-    if (error?.name === 'AbortError') {
+    if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
       return { ok: false, code: 'TIMEOUT', error: '엔진 응답 시간이 초과되었습니다.' };
     }
     if (hasResponse) {
       return { ok: false, code: 'INVALID_RESPONSE', error: '엔진 응답을 읽을 수 없습니다.' };
     }
-    return { ok: false, code: MediaMatcher.isLocalEngine(base) ? 'LOCAL_OFFLINE' : 'UNREACHABLE',
-      error: '엔진에 연결할 수 없습니다.' };
+    if (MediaMatcher.isLocalEngine(base)) {
+      return { ok: false, code: 'LOCAL_OFFLINE',
+        error: '엔진이 꺼져 있습니다. 엔진을 설치한 폴더에서 ./mangogreen setup을 실행하세요.' };
+    }
+    return { ok: false, code: 'UNREACHABLE', error: '엔진에 연결할 수 없습니다.' };
   }
 
-  async function checkEngineHealth(serverUrl, wake = false) {
+  async function checkEngineHealth(serverUrl) {
     const base = MediaMatcher.normalizeServerUrl(serverUrl || currentSettings.serverUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
     let hasResponse = false;
     try {
-      const response = await engineFetch(base, `version${wake ? '?wake=1' : ''}`, {
+      const response = await engineFetch(base, 'version', {
         method: 'GET',
         cache: 'no-store',
         signal: controller.signal,
@@ -331,13 +334,12 @@
       if (!response.ok) {
         return {
           ok: false,
-          httpStatus: response.status,
           error: `HTTP ${response.status}`,
         };
       }
       const data = await response.json();
       if (data.login_required) {
-        return { ...loginRequired(), httpStatus: 401 };
+        return loginRequired();
       }
       return {
         ok: true,
@@ -349,41 +351,6 @@
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  async function wakeLocalEngine(base) {
-    let health = await checkEngineHealth(base, true);
-    // An already reachable server handles the user's request itself. Only the
-    // idempotent readiness probe is retried across an idle shutdown, never /add.
-    if (health.ok || (health.httpStatus && health.httpStatus !== 503)) {
-      return { ok: true };
-    }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const result = await browser.runtime.sendNativeMessage('org.metube.engine', { action: 'start' });
-        if (!result || !result.ok) {
-          return { ok: false, error: result?.error || '로컬 엔진을 시작하지 못했습니다.' };
-        }
-      } catch {
-        return { ok: false, error: '엔진이 꺼져 있습니다. Docker로 설치했다면 compose.yaml이 있는 폴더에서 docker compose up -d를 실행하세요.' };
-      }
-      health = await checkEngineHealth(base, true);
-      if (health.ok) {
-        return health;
-      }
-    }
-    return health;
-  }
-
-  function prepareEngine(serverUrl) {
-    const base = MediaMatcher.normalizeServerUrl(serverUrl || currentSettings.serverUrl);
-    if (!MediaMatcher.isLocalEngine(base)) {
-      return Promise.resolve({ ok: true });
-    }
-    if (!startingEngines.has(base)) {
-      startingEngines.set(base, wakeLocalEngine(base).finally(() => startingEngines.delete(base)));
-    }
-    return startingEngines.get(base);
   }
 
   async function sendToEngine({ item, tabTitle, settings }) {
@@ -416,12 +383,8 @@
   }
 
   async function submitPayload(base, payload) {
-    const ready = await prepareEngine(base);
-    if (!ready.ok) {
-      return ready;
-    }
-
     let response;
+    let rawText;
     try {
       response = await engineFetch(base, 'add', {
         method: 'POST',
@@ -429,16 +392,13 @@
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
       });
+      rawText = await response.text();
     } catch (err) {
-      return {
-        ok: false,
-        code: 'UNREACHABLE',
-        error: err ? err.message : '엔진에 연결할 수 없습니다.',
-      };
+      return connectionFailure(base, err, Boolean(response));
     }
 
-    const rawText = await response.text();
     let parsed = null;
     try {
       parsed = JSON.parse(rawText);
@@ -580,10 +540,6 @@
 
   async function postDownloadAction(serverUrl, endpoint, payload) {
     const base = MediaMatcher.normalizeServerUrl(serverUrl || currentSettings.serverUrl);
-    const ready = await prepareEngine(base);
-    if (!ready.ok) {
-      return ready;
-    }
     let response;
     let rawText;
     try {
@@ -593,14 +549,11 @@
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
       });
       rawText = await response.text();
     } catch (err) {
-      return {
-        ok: false,
-        code: 'UNREACHABLE',
-        error: err ? err.message : '엔진에 연결할 수 없습니다.',
-      };
+      return connectionFailure(base, err, Boolean(response));
     }
 
     let parsed = null;
@@ -677,8 +630,6 @@
         return checkEngineHealth(message.serverUrl);
       case 'loginEngine':
         return loginEngine(message.serverUrl, message.password);
-      case 'prepareEngine':
-        return prepareEngine(message.serverUrl);
       case 'getEngineHistory':
         return getEngineHistory(message.serverUrl);
       case 'deleteEngineItem':

@@ -11,7 +11,7 @@ const background = fs.readFileSync(path.join(__dirname, '../background.js'), 'ut
 function extension() {
   const event = { addListener() {} };
   let dispatch;
-  const state = { password: '', stored: {}, online: false, starts: 0, posts: [], payloads: [], failPost: false, readFailure: null };
+  const state = { password: '', stored: {}, online: false, posts: [], payloads: [], failPost: false, readFailure: null };
   const browser = {
     storage: { local: { get: async () => state.stored, set: async (values) => Object.assign(state.stored, values) }, onChanged: event },
     browserAction: { onClicked: event },
@@ -19,19 +19,13 @@ function extension() {
     webRequest: { onBeforeSendHeaders: event, onHeadersReceived: event, onCompleted: event, onErrorOccurred: event },
     runtime: {
       onMessage: { addListener(fn) { dispatch = fn; } },
-      async sendNativeMessage(host, msg) {
-        assert.equal(host, 'org.metube.engine');
-        assert.equal(JSON.stringify(msg), '{"action":"start"}');
-        state.starts++;
-        state.online = true;
-        return { ok: true };
-      },
     },
   };
   async function fetch(url, options) {
     if (options.method === 'POST') {
       state.posts.push(url);
       state.payloads.push(JSON.parse(options.body));
+      assert.ok(options.signal || url.endsWith('/login'));
       if (state.failPost) throw new Error('Lost response');
     }
     if (state.readFailure === 'timeout') throw new DOMException('Request aborted', 'AbortError');
@@ -51,13 +45,13 @@ function extension() {
       ({ version: 'test', queue: [], done: state.done || [{ title: 'saved' }] }),
       text: async () => '{"status":"ok"}' };
   }
-  vm.runInNewContext(background, { browser, MediaMatcher, fetch, AbortController, URL, setTimeout, clearTimeout });
+  vm.runInNewContext(background, { browser, MediaMatcher, fetch, AbortController, AbortSignal, URL, setTimeout, clearTimeout });
   return { state, send: (type, args = {}) => dispatch({ type, ...args }) };
 }
 
 const video = { item: { url: 'https://example.org/movie.mp4', kind: 'video' } };
 
-test('automatic health and history reads never start a sleeping engine; completed history stays visible', async () => {
+test('completed history stays visible while the engine is off', async () => {
   const { state, send } = extension();
   state.online = true;
   assert.ok((await send('getEngineHistory')).ok);
@@ -66,27 +60,27 @@ test('automatic health and history reads never start a sleeping engine; complete
   const asleep = await send('getEngineHistory');
   assert.equal(asleep.code, 'LOCAL_OFFLINE');
   assert.equal(asleep.done[0].title, 'saved');
-  assert.equal(state.starts, 0);
 });
 
-test('simultaneous download requests share one wake and each submit exactly once', async () => {
+test('each download request is sent exactly once, also when its answer is lost', async () => {
   const { state, send } = extension();
+  state.online = true;
   const replies = await Promise.all([send('sendToEngine', video), send('sendToEngine', video)]);
   assert.ok(replies.every((reply) => reply.ok));
-  assert.equal(state.starts, 1);
   assert.equal(state.posts.length, 2);
   state.failPost = true;
   assert.equal((await send('sendToEngine', video)).ok, false);
   assert.equal(state.posts.length, 3);
-  assert.equal(state.starts, 1);
 });
 
-test('remote servers and lookalike hostnames never invoke the local helper', async () => {
+test('only an engine on this computer is reported as switched off', async () => {
   const { state, send } = extension();
   const settings = { serverUrl: 'https://localhost.example.org' };
-  assert.equal((await send('sendToEngine', { ...video, settings })).ok, false);
-  assert.equal(state.starts, 0);
-  assert.deepEqual(state.posts, ['https://localhost.example.org/add']);
+  assert.equal((await send('sendToEngine', { ...video, settings })).code, 'UNREACHABLE');
+  const local = await send('sendToEngine', video);
+  assert.equal(local.code, 'LOCAL_OFFLINE');
+  assert.match(local.error, /mangogreen setup/);
+  assert.deepEqual(state.posts, ['https://localhost.example.org/add', `${MediaMatcher.DEFAULT_SETTINGS.serverUrl}/add`]);
 });
 
 test('an unresponsive local engine times out without appearing to be asleep', async () => {
@@ -95,19 +89,19 @@ test('an unresponsive local engine times out without appearing to be asleep', as
   state.readFailure = 'timeout';
   assert.equal((await send('getEngineHistory')).code, 'TIMEOUT');
   assert.equal((await send('checkEngineHealth')).code, 'TIMEOUT');
+  assert.equal((await send('sendToEngine', video)).code, 'TIMEOUT');
   state.readFailure = 'invalid';
   assert.equal((await send('getEngineHistory')).code, 'INVALID_RESPONSE');
-  assert.equal(state.starts, 0);
 });
 
 test('retry sends a failed download again with its headers', async () => {
   const { state, send } = extension();
+  state.online = true;
   const url = video.item.url;
   const add = MediaMatcher.DEFAULT_SETTINGS.serverUrl + '/add';
   const item = { ...video.item, headers: { Cookie: 'session=1' } };
   assert.ok((await send('sendToEngine', { item, tabTitle: 'Title' })).ok);
   assert.ok((await send('retryEngineItem', { url })).ok);
-  assert.equal(state.starts, 1);
   assert.deepEqual(state.posts, [add, add]);
   assert.deepEqual(state.payloads[1], state.payloads[0]);
   assert.equal(state.payloads[1].ytdl_options_overrides.http_headers.Cookie, 'session=1');
@@ -146,7 +140,6 @@ test('an engine with a password is used after a login, and the password is not s
   assert.equal((await send('getEngineHistory')).code, 'LOGIN_REQUIRED');
   assert.equal((await send('sendToEngine', video)).code, 'LOGIN_REQUIRED');
   assert.equal((await send('pauseEngineItem', { url: video.item.url })).code, 'LOGIN_REQUIRED');
-  assert.equal(state.starts, 0);
   assert.equal((await send('loginEngine', { password: 'wrong' })).error, '비밀번호가 다릅니다.');
   assert.ok((await send('loginEngine', { password: 'correct horse' })).ok);
   assert.ok((await send('checkEngineHealth')).ok);

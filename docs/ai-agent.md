@@ -22,7 +22,7 @@
 업데이트는 `git pull && ./mangogreen setup`입니다. 예전 기본 폴더인 `~/Downloads/metube`가 있으면 `~/Downloads/mangogreen`으로 이름을 바꿔 파일과 기록을 이어 씁니다. 바꿨다고 출력되면 사용자에게 알려 주세요. Firefox 확장은 사용자가 브라우저에서 직접 설치합니다(`extension-firefox/README.md`).
 
 ## 설정 바꾸기
-저장소 루트의 `.env`를 고치고 `./mangogreen setup`을 실행하면 적용됩니다. 전체 목록은 `README.md`에 있습니다.
+저장소 루트의 `.env`를 고치고 `./mangogreen setup`을 실행하면 적용됩니다. 전체 목록은 `README.md`에, 설명이 있는 예시는 `.env.example`에 있습니다. 이미 있는 `.env`를 예시로 덮어쓰지 마세요.
 
 | 하고 싶은 일 | `.env` |
 |---|---|

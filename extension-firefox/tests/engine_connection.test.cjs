@@ -11,9 +11,9 @@ const background = fs.readFileSync(path.join(__dirname, '../background.js'), 'ut
 function extension() {
   const event = { addListener() {} };
   let dispatch;
-  const state = { online: false, starts: 0, posts: [], payloads: [], failPost: false, readFailure: null };
+  const state = { password: '', stored: {}, online: false, starts: 0, posts: [], payloads: [], failPost: false, readFailure: null };
   const browser = {
-    storage: { local: { get: async () => ({}) }, onChanged: event },
+    storage: { local: { get: async () => state.stored, set: async (values) => Object.assign(state.stored, values) }, onChanged: event },
     browserAction: { onClicked: event },
     tabs: { onRemoved: event, onUpdated: event },
     webRequest: { onBeforeSendHeaders: event, onHeadersReceived: event, onCompleted: event, onErrorOccurred: event },
@@ -36,6 +36,17 @@ function extension() {
     }
     if (state.readFailure === 'timeout') throw new DOMException('Request aborted', 'AbortError');
     if (!state.online) throw new Error('Connection refused');
+    if (state.password) {
+      const reply = (status, body) => ({ ok: status === 200, status, json: async () => body, text: async () => JSON.stringify(body) });
+      if (url.endsWith('/login')) {
+        return JSON.parse(options.body).password === state.password ? reply(200, { status: 'ok', token: 'abc' })
+          : reply(401, { status: 'error', msg: '비밀번호가 다릅니다.' });
+      }
+      if (options.headers?.Authorization !== 'Bearer abc') {
+        return url.endsWith('/version') ? reply(200, { version: 'test', login_required: true })
+          : reply(401, { status: 'error', msg: '로그인이 필요합니다.' });
+      }
+    }
     return { ok: true, status: 200, json: async () => state.readFailure === 'invalid' ? {} :
       ({ version: 'test', queue: [], done: state.done || [{ title: 'saved' }] }),
       text: async () => '{"status":"ok"}' };
@@ -125,4 +136,24 @@ test('pausing and resuming send the download ID to the engine', async () => {
   const base = MediaMatcher.DEFAULT_SETTINGS.serverUrl;
   assert.deepEqual(state.posts, [`${base}/pause`, `${base}/resume`]);
   assert.deepEqual(state.payloads, [{ id: url }, { id: url }]);
+});
+
+test('an engine with a password is used after a login, and the password is not stored', async () => {
+  const { state, send } = extension();
+  state.online = true;
+  state.password = 'correct horse';
+  assert.equal((await send('checkEngineHealth')).code, 'LOGIN_REQUIRED');
+  assert.equal((await send('getEngineHistory')).code, 'LOGIN_REQUIRED');
+  assert.equal((await send('sendToEngine', video)).code, 'LOGIN_REQUIRED');
+  assert.equal((await send('pauseEngineItem', { url: video.item.url })).code, 'LOGIN_REQUIRED');
+  assert.equal(state.starts, 0);
+  assert.equal((await send('loginEngine', { password: 'wrong' })).error, '비밀번호가 다릅니다.');
+  assert.ok((await send('loginEngine', { password: 'correct horse' })).ok);
+  assert.ok((await send('checkEngineHealth')).ok);
+  assert.ok((await send('getEngineHistory')).ok);
+  assert.ok((await send('sendToEngine', video)).ok);
+  assert.equal(JSON.stringify(state.stored), JSON.stringify({ engineLogins: { [MediaMatcher.DEFAULT_SETTINGS.serverUrl]: 'abc' } }));
+  // The login is not sent to another engine.
+  const other = await send('getEngineHistory', { serverUrl: 'http://192.168.0.9:8081' });
+  assert.equal(other.code, 'LOGIN_REQUIRED');
 });

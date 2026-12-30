@@ -145,7 +145,8 @@ pub struct DownloadEntry {
 }
 
 impl DownloadEntry {
-    /// The finished file. Entries from before `dir` existed are looked for in `current_dir`.
+    /// The finished file. Looked for in `current_dir` if the entry is from before `dir` existed,
+    /// or if that folder is gone, such as after it was renamed or mounted elsewhere.
     pub fn file_path(&self, current_dir: &Path) -> Option<PathBuf> {
         if self.status != "finished" {
             return None;
@@ -155,7 +156,8 @@ impl DownloadEntry {
         if name.file_name() != Some(name.as_os_str()) {
             return None;
         }
-        Some(self.dir.as_deref().unwrap_or(current_dir).join(name))
+        let dir = self.dir.as_deref().filter(|dir| dir.is_dir());
+        Some(dir.unwrap_or(current_dir).join(name))
     }
 }
 

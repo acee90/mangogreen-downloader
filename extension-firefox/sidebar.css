@@ -150,24 +150,6 @@ body {
   overscroll-behavior: contain;
 }
 
-.local-engine-settings {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.local-engine-settings legend {
-  padding: 0 4px;
-}
-
-#engineSettingsStatus:empty {
-  display: none;
-}
-
 .field {
   display: flex;
   flex-direction: column;

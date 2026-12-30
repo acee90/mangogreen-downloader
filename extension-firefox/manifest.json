@@ -27,7 +27,6 @@
     "tabs",
     "downloads",
     "storage",
-    "nativeMessaging",
     "<all_urls>"
   ],
   "background": {

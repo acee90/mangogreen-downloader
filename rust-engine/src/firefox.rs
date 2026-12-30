@@ -212,7 +212,7 @@ impl PrivateDir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!(
-            "metube-cookies-{}-{:x}-{id}",
+            "mangogreen-cookies-{}-{:x}-{id}",
             std::process::id(),
             crate::models::now_nanos()
         );

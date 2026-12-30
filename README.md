@@ -1,10 +1,12 @@
 <div align="center">
 
-# 🎬 Video Downloader
+<img src="rust-engine/static/icon.svg" alt="" width="72" height="72" />
 
-**브라우저 미디어 스니퍼 · 순수 Rust HLS 다운로드 엔진 · Tauri 데스크톱 앱**
+# MangoGreen Downloader
 
-[alexta69/metube](https://github.com/alexta69/metube)를 기반으로, 웹페이지에서 재생 중인 스트림을 즉시 감지해 로컬에서 빠르고 안정적으로 저장할 수 있도록 확장한 개인용 올인원 비디오 다운로더입니다.
+**영상과 음악을 내 컴퓨터에 저장하는 다운로더**
+
+페이지 주소를 넣거나 브라우저에서 재생 중인 영상을 골라 받습니다. 받은 영상의 자막은 형제 프로젝트 [MangoGreen Subtitle](https://subtitle.mangogreen.xyz)로 만들 수 있습니다. [alexta69/metube](https://github.com/alexta69/metube)에서 출발했습니다.
 
 <p>
   <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Axum%20%2B%20Reqwest-orange?style=flat-square" alt="Rust Engine" />
@@ -23,7 +25,7 @@
 
 | 기능 | 설명 |
 | :--- | :--- |
-| **🔍 실시간 스트림 스니핑** | Firefox 사이드바(`MeTube Media Sniffer`)가 탭에서 재생 중인 HLS(`.m3u8`), DASH(`.mpd`), MP4/WebM, 오디오 스트림을 자동 감지합니다. |
+| **🔍 실시간 스트림 스니핑** | Firefox 사이드바(`MangoGreen Downloader 확장`)가 탭에서 재생 중인 HLS(`.m3u8`), DASH(`.mpd`), MP4/WebM, 오디오 스트림을 자동 감지합니다. |
 | **🖼️ 썸네일 & 메타데이터 미리보기** | 감지된 스트림의 썸네일, 해상도, 재생 시간, 용량 및 전달될 헤더(`Referer`, `Cookie`, `Auth`)를 사이드바에서 바로 확인합니다. |
 | **⚡ 초경량 Rust HLS 엔진** | Python/`yt-dlp` 설치 없이 엔진과 약 4MB짜리 전용 `ffmpeg`만으로 동작하며, 멀티스레드 세그먼트 병렬 다운로드, AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 무손실 병합을 지원합니다. |
 | **🛡️ 헤더 자동 전달 & CDN 호환** | 브라우저 요청의 `Referer`, `Origin`, `Cookie`, `User-Agent`, `Authorization`을 엔진에 전달하며, HTTP/1.1 Title-Case 헤더 직렬화로 Cloudflare 등 CDN 차단을 회피합니다. |
@@ -35,7 +37,7 @@
 
 ```mermaid
 flowchart LR
-  FF["Firefox 브라우저\n(MeTube Media Sniffer)"] -->|"스트림 감지 + 헤더 추출"| NM["Native Messaging\n(org.metube.engine)"]
+  FF["Firefox 브라우저\n(MangoGreen Downloader 확장)"] -->|"스트림 감지 + 헤더 추출"| NM["Native Messaging\n(org.metube.engine)"]
   NM -->|"미실행 시 자동 기동"| RE["Rust 다운로드 엔진\n(127.0.0.1:8081)"]
   FF -->|"POST /add (URL + Headers)"| RE
   RE -->|"병렬 세그먼트 수신 & 복호화"| FFmpeg["ffmpeg 무손실 병합"]
@@ -83,6 +85,8 @@ cargo build --release
 ```bash
 ./rust-engine/start-rust-engine.sh
 ```
+이름을 바꾸기 전(`metube-rust-engine`)에 설치했다면 `pkill -f metube-rust-engine`으로 이전 엔진을 끄고 1~3을 한 번 다시 실행하세요.
+
 실행 후 `http://127.0.0.1:8081` 또는 Firefox 사이드바(`Alt+Shift+M`)에서 바로 사용할 수 있습니다.
 
 ### 5. Docker로 실행 (앱 대신)
@@ -95,14 +99,14 @@ docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸�
 
 | 변수 | 기본값 | 설명 |
 | :--- | :--- | :--- |
-| `METUBE_DIR` | `~/Downloads/metube` | 파일을 저장할 폴더 |
-| `METUBE_PORT` | `8081` | 접속할 포트 |
-| `METUBE_BIND` | `127.0.0.1` | 휴대폰 등 다른 기기에서도 쓰려면 `0.0.0.0`. **비밀번호가 없으므로 집 안 네트워크에서만 여세요** |
+| `MANGOGREEN_DIR` | `~/Downloads/metube` | 파일을 저장할 폴더 |
+| `MANGOGREEN_PORT` | `8081` | 접속할 포트 |
+| `MANGOGREEN_BIND` | `127.0.0.1` | 휴대폰 등 다른 기기에서도 쓰려면 `0.0.0.0`. **비밀번호가 없으므로 집 안 네트워크에서만 여세요** |
 | `PUID` / `PGID` | `1000` | 파일 소유자 번호 (`id -u`, `id -g`) |
-| `COMPOSE_FILE` | `compose.yaml` | `compose.yaml:compose.firefox.yaml`이면 설정 화면의 "Firefox 쿠키 사용"을 쓸 수 있음. **컨테이너에 Firefox 프로필(모든 사이트의 쿠키와 저장된 비밀번호 파일)이 보이므로 `METUBE_BIND`를 바꾸지 않았을 때만 쓰세요** |
+| `COMPOSE_FILE` | `compose.yaml` | `compose.yaml:compose.firefox.yaml`이면 설정 화면의 "Firefox 쿠키 사용"을 쓸 수 있음. **컨테이너에 Firefox 프로필(모든 사이트의 쿠키와 저장된 비밀번호 파일)이 보이므로 `MANGOGREEN_BIND`를 바꾸지 않았을 때만 쓰세요** |
 | `FIREFOX_DIR` | `~/.mozilla/firefox` | 위 설정에서 연결할 Firefox 폴더. Snap은 `~/snap/firefox/common/.mozilla/firefox`, 새로 설치한 Firefox 147 이상은 `~/.config/mozilla/firefox` |
 
-데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요.
+데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요. 이름을 바꾸기 전(`metube-engine`)에 켠 컨테이너가 있으면 한 번은 `docker compose up -d --build --remove-orphans`로 업데이트하세요. `.env`의 `METUBE_*` 값은 계속 쓸 수 있습니다.
 
 ---
 

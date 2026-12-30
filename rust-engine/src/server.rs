@@ -21,6 +21,7 @@ use crate::models::{
 };
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
+const ICON_SVG: &str = include_str!("../static/icon.svg");
 
 pub fn build_router(state: AppState) -> Router {
     let access = Access::new(&state.config);
@@ -28,6 +29,10 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/", get(get_index))
+        .route(
+            "/icon.svg",
+            get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON_SVG) }),
+        )
         .route("/version", get(get_version))
         .route("/history", get(get_history))
         .route("/add", post(post_add))
@@ -560,7 +565,8 @@ mod tests {
 
     #[tokio::test]
     async fn firefox_cookies_stay_off_in_an_open_engine() {
-        let root = std::env::temp_dir().join(format!("metube-open-test-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("mangogreen-open-test-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let mut config = Config::from_env();
         config.host = "0.0.0.0".to_string();
@@ -586,7 +592,8 @@ mod tests {
 
     #[tokio::test]
     async fn finished_files_can_be_fetched_and_deleted() {
-        let root = std::env::temp_dir().join(format!("metube-file-test-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("mangogreen-file-test-{}", std::process::id()));
         let old_dir = root.join("old");
         std::fs::create_dir_all(&old_dir).unwrap();
         std::fs::create_dir_all(root.join("state")).unwrap();

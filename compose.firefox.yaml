@@ -2,7 +2,7 @@
 #   COMPOSE_FILE=compose.yaml:compose.firefox.yaml
 # 폴더에는 모든 사이트의 쿠키와 저장된 비밀번호 파일이 있습니다. 이 컴퓨터에서만 접속할 때 쓰세요.
 services:
-  metube:
+  downloader:
     volumes:
       - type: bind
         source: "${FIREFOX_DIR:-${HOME}/.mozilla/firefox}"

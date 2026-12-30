@@ -1,5 +1,5 @@
 [package]
-name = "metube-extractor"
+name = "mangogreen-extractor"
 version = "0.1.0"
 edition = "2024"
 description = "Finds downloadable media streams behind web page URLs"

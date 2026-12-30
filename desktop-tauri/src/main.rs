@@ -24,12 +24,12 @@ fn is_engine_listening() -> bool {
 /// Looks beside this app (installed layout), then in the repository's build output.
 fn find_engine_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let beside = exe.with_file_name("metube-rust-engine");
+    let beside = exe.with_file_name("mangogreen-engine");
     // <repo>/desktop-tauri/target/release/metube-desktop
     let in_repo = exe
         .ancestors()
         .nth(4)
-        .map(|repo| repo.join("target/release/metube-rust-engine"));
+        .map(|repo| repo.join("target/release/mangogreen-engine"));
     std::iter::once(beside).chain(in_repo).find(|p| p.is_file())
 }
 
@@ -87,8 +87,9 @@ fn libc_setsid() -> i32 {
 }
 
 fn stop_background_engine() {
+    // The second name is the engine's old one, which may still be running after an update.
     let _ = Command::new("pkill")
-        .args(["-TERM", "-f", "metube-rust-engine"])
+        .args(["-TERM", "-f", "mangogreen-engine|metube-rust-engine"])
         .status();
 }
 
@@ -128,7 +129,7 @@ fn main() {
         .setup(move |app| {
             let url = ENGINE_URL.parse().expect("valid engine url");
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("MeTube")
+                .title("MangoGreen Downloader")
                 .inner_size(980.0, 740.0)
                 .min_inner_size(680.0, 520.0)
                 .visible(!start_minimized)
@@ -154,7 +155,7 @@ fn main() {
 
             TrayIconBuilder::with_id("metube-tray")
                 .icon(icon)
-                .tooltip("MeTube 백그라운드 다운로더")
+                .tooltip("MangoGreen Downloader")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {

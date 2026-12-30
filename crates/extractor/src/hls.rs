@@ -1,8 +1,9 @@
-use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
+//! Reads HLS playlists (RFC 8216).
+
 use std::collections::HashMap;
 use url::Url;
 
-type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
+use crate::{Codec, Format, Protocol};
 
 /// An AES-128 key and the IV to use it with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +40,7 @@ pub struct MediaPlaylist {
     pub segments: Vec<Segment>,
     /// More segments may follow later.
     pub live: bool,
-    /// The method of an encryption that some segment uses and the engine cannot undo.
+    /// The method of an encryption that some segment uses and [`KeySpec`] cannot describe.
     pub unsupported_encryption: Option<String>,
 }
 
@@ -54,8 +55,38 @@ pub struct Streams {
 struct Variant {
     url: String,
     bandwidth: u64,
+    width: Option<u32>,
     height: Option<u32>,
+    codecs: Option<String>,
     audio_group: Option<String>,
+}
+
+/// An audio track (`EXT-X-MEDIA`).
+struct AudioTrack {
+    group: String,
+    /// `None` if the track is part of the main stream.
+    url: Option<String>,
+    is_default: bool,
+    autoselect: bool,
+}
+
+#[derive(Default)]
+struct Master {
+    variants: Vec<Variant>,
+    audio: Vec<AudioTrack>,
+}
+
+impl Master {
+    /// The address of the variant's sound, if that is a separate stream.
+    fn separate_audio(&self, variant: &Variant) -> Option<&str> {
+        let group = variant.audio_group.as_ref()?;
+        let tracks = || self.audio.iter().filter(|t| t.group == *group);
+        let track = tracks()
+            .find(|t| t.is_default)
+            .or_else(|| tracks().find(|t| t.autoselect))
+            .or_else(|| tracks().next())?;
+        track.url.as_deref().filter(|url| *url != variant.url)
+    }
 }
 
 pub fn is_master_playlist(text: &str) -> bool {
@@ -63,60 +94,126 @@ pub fn is_master_playlist(text: &str) -> bool {
         .any(|l| l.trim_start().starts_with("#EXT-X-STREAM-INF"))
 }
 
-pub fn select_streams(text: &str, base_url: &Url, quality: &str) -> Option<Streams> {
-    let mut variants = Vec::new();
-    let mut renditions = Vec::new();
+fn parse_master(text: &str, base_url: &Url) -> Master {
+    let mut master = Master::default();
     let mut pending = None;
 
     for line in text.lines().map(str::trim) {
         if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
             pending = Some(parse_attributes(rest));
         } else if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA:") {
-            renditions.push(parse_attributes(rest));
+            let attrs = parse_attributes(rest);
+            if attrs.get("TYPE") == Some(&"AUDIO")
+                && let Some(group) = attrs.get("GROUP-ID")
+            {
+                let url = attrs.get("URI").and_then(|uri| base_url.join(uri).ok());
+                master.audio.push(AudioTrack {
+                    group: group.to_string(),
+                    url: url.map(|url| url.to_string()),
+                    is_default: attrs.get("DEFAULT") == Some(&"YES"),
+                    autoselect: attrs.get("AUTOSELECT") == Some(&"YES"),
+                });
+            }
         } else if !line.is_empty()
             && !line.starts_with('#')
             && let Some(attrs) = pending.take()
             && let Ok(url) = base_url.join(line)
         {
-            variants.push(Variant {
+            let size = attrs
+                .get("RESOLUTION")
+                .and_then(|v| v.split_once(['x', 'X']));
+            master.variants.push(Variant {
                 url: url.to_string(),
                 bandwidth: attrs
                     .get("BANDWIDTH")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0),
-                height: attrs.get("RESOLUTION").and_then(|v| {
-                    let (_, height) = v.split_once(['x', 'X'])?;
-                    height.parse().ok()
-                }),
+                width: size.and_then(|(width, _)| width.parse().ok()),
+                height: size.and_then(|(_, height)| height.parse().ok()),
+                codecs: attrs.get("CODECS").map(|v| v.to_string()),
                 audio_group: attrs.get("AUDIO").map(|v| v.to_string()),
             });
         }
     }
+    master
+}
 
+pub fn select_streams(text: &str, base_url: &Url, quality: &str) -> Option<Streams> {
+    let mut master = parse_master(text, base_url);
+    let variants = std::mem::take(&mut master.variants);
     let variant = select_variant(variants, quality)?;
-    let is = |attrs: &HashMap<&str, &str>, name: &str, value: &str| {
-        attrs.get(name).is_some_and(|v| *v == value)
-    };
-    let audio = variant
-        .audio_group
-        .and_then(|group| {
-            let tracks: Vec<_> = renditions
-                .iter()
-                .filter(|r| is(r, "TYPE", "AUDIO") && is(r, "GROUP-ID", &group))
-                .collect();
-            let preferred = ["DEFAULT", "AUTOSELECT"]
-                .iter()
-                .find_map(|name| tracks.iter().find(|r| is(r, name, "YES")));
-            preferred.or(tracks.first()).copied()
-        })
-        // A track without an address is part of the main stream.
-        .and_then(|track| base_url.join(track.get("URI")?).ok())
-        .map(|url| url.to_string())
-        .filter(|url| *url != variant.url);
+    let audio = master.separate_audio(&variant).map(str::to_string);
     Some(Streams {
         main: variant.url,
         audio,
     })
+}
+
+/// Lists a playlist's streams. Separate audio tracks are formats of their own.
+pub fn formats(text: &str, base_url: &Url) -> Vec<Format> {
+    if !is_master_playlist(text) {
+        return vec![Format {
+            url: base_url.to_string(),
+            protocol: Protocol::Hls,
+            ..Format::default()
+        }];
+    }
+    let master = parse_master(text, base_url);
+    let mut formats: Vec<Format> = Vec::new();
+    for variant in &master.variants {
+        let (video, mut audio) = parse_codecs(variant.codecs.as_deref());
+        if let Some(url) = master.separate_audio(variant) {
+            let codec = std::mem::replace(&mut audio, Codec::None);
+            // Variants usually share the track.
+            if !formats.iter().any(|f| f.url == url) {
+                formats.push(Format {
+                    url: url.to_string(),
+                    protocol: Protocol::Hls,
+                    video: Codec::None,
+                    audio: match codec {
+                        Codec::None => Codec::Unknown,
+                        codec => codec,
+                    },
+                    ..Format::default()
+                });
+            }
+        }
+        formats.push(Format {
+            url: variant.url.clone(),
+            protocol: Protocol::Hls,
+            width: variant.width,
+            height: variant.height,
+            bitrate: Some(variant.bandwidth).filter(|b| *b > 0),
+            video,
+            audio,
+            headers: Vec::new(),
+        });
+    }
+    formats
+}
+
+/// The video and audio codec of a `CODECS` list.
+fn parse_codecs(list: Option<&str>) -> (Codec, Codec) {
+    const VIDEO: &[&str] = &[
+        "avc", "hvc", "hev", "dvh", "dva", "vp8", "vp08", "vp9", "vp09", "av01",
+    ];
+    const AUDIO: &[&str] = &[
+        "mp4a", "ac-3", "ec-3", "ac-4", "opus", "flac", "alac", "mp3",
+    ];
+    let codecs: Vec<&str> = list.unwrap_or("").split(',').map(str::trim).collect();
+    let find = |prefixes: &[&str]| {
+        codecs
+            .iter()
+            .find(|c| {
+                let c = c.to_ascii_lowercase();
+                prefixes.iter().any(|p| c.starts_with(p))
+            })
+            .map(|c| Codec::Known(c.to_string()))
+    };
+    match (find(VIDEO), find(AUDIO)) {
+        (None, None) => (Codec::Unknown, Codec::Unknown),
+        (video, audio) => (video.unwrap_or(Codec::None), audio.unwrap_or(Codec::None)),
+    }
 }
 
 fn select_variant(mut variants: Vec<Variant>, quality: &str) -> Option<Variant> {
@@ -293,21 +390,9 @@ fn sequence_to_iv(seq: u64) -> [u8; 16] {
     iv
 }
 
-/// `None` if the key is wrong or the data incomplete.
-pub fn decrypt_aes128_cbc(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Option<Vec<u8>> {
-    let mut buf = data.to_vec();
-    let decrypted = Aes128CbcDec::new(key.into(), iv.into())
-        .decrypt_padded_mut::<Pkcs7>(&mut buf)
-        .ok()?;
-    Some(decrypted.to_vec())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
-
-    type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
 
     #[test]
     fn test_select_variant_by_quality() {
@@ -436,17 +521,45 @@ seg1.m4s
     }
 
     #[test]
-    fn test_aes128_cbc_roundtrip() {
-        let key = [0x11u8; 16];
-        let iv = sequence_to_iv(42);
-        let plain = b"hello hls segment payload 123456";
-        let mut buf = vec![0u8; plain.len() + 16];
-        buf[..plain.len()].copy_from_slice(plain);
-        let enc = Aes128CbcEnc::new((&key).into(), (&iv).into())
-            .encrypt_padded_mut::<Pkcs7>(&mut buf, plain.len())
-            .unwrap()
-            .to_vec();
-        let dec = decrypt_aes128_cbc(&enc, &key, &iv).unwrap();
-        assert_eq!(dec, plain);
+    fn missing_iv_is_the_sequence_number() {
+        let parsed = parse(
+            "#EXT-X-MEDIA-SEQUENCE:258\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:1,\n1.ts\n",
+        );
+        let iv = parsed.segments[0].key.as_ref().unwrap().iv;
+        assert_eq!(iv[13..], [0, 1, 2]);
+    }
+
+    #[test]
+    fn formats_list_variants_and_separate_audio() {
+        let master = "\
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"x\",URI=\"a.m3u8\"
+#EXT-X-STREAM-INF:BANDWIDTH=200,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"a\"
+720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=640x360,AUDIO=\"a\"
+360.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=10,CODECS=\"mp4a.40.2\"
+sound.m3u8
+";
+        let base = Url::parse("https://cdn.example.com/master.m3u8").unwrap();
+        let known = |codec: &str| Codec::Known(codec.to_string());
+        let found = formats(master, &base);
+        let summary: Vec<_> = found
+            .iter()
+            .map(|f| (&f.url[24..], f.height, f.video.clone(), f.audio.clone()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("a.m3u8", None, Codec::None, known("mp4a.40.2")),
+                ("720.m3u8", Some(720), known("avc1.64001f"), Codec::None),
+                ("360.m3u8", Some(360), Codec::Unknown, Codec::None),
+                ("sound.m3u8", None, Codec::None, known("mp4a.40.2")),
+            ]
+        );
+
+        let single = formats("#EXTM3U\n#EXTINF:1,\n1.ts\n", &base);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].url, base.as_str());
     }
 }

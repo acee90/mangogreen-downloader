@@ -25,6 +25,7 @@ function extension() {
     if (options.method === 'POST') {
       state.posts.push(url);
       state.payloads.push(JSON.parse(options.body));
+      assert.ok(options.signal || url.endsWith('/login'));
       if (state.failPost) throw new Error('Lost response');
     }
     if (state.readFailure === 'timeout') throw new DOMException('Request aborted', 'AbortError');
@@ -44,7 +45,7 @@ function extension() {
       ({ version: 'test', queue: [], done: state.done || [{ title: 'saved' }] }),
       text: async () => '{"status":"ok"}' };
   }
-  vm.runInNewContext(background, { browser, MediaMatcher, fetch, AbortController, URL, setTimeout, clearTimeout });
+  vm.runInNewContext(background, { browser, MediaMatcher, fetch, AbortController, AbortSignal, URL, setTimeout, clearTimeout });
   return { state, send: (type, args = {}) => dispatch({ type, ...args }) };
 }
 
@@ -88,6 +89,7 @@ test('an unresponsive local engine times out without appearing to be asleep', as
   state.readFailure = 'timeout';
   assert.equal((await send('getEngineHistory')).code, 'TIMEOUT');
   assert.equal((await send('checkEngineHealth')).code, 'TIMEOUT');
+  assert.equal((await send('sendToEngine', video)).code, 'TIMEOUT');
   state.readFailure = 'invalid';
   assert.equal((await send('getEngineHistory')).code, 'INVALID_RESPONSE');
 });

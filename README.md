@@ -25,7 +25,7 @@
 | :--- | :--- |
 | **🔍 실시간 스트림 스니핑** | Firefox 사이드바(`MeTube Media Sniffer`)가 탭에서 재생 중인 HLS(`.m3u8`), DASH(`.mpd`), MP4/WebM, 오디오 스트림을 자동 감지합니다. |
 | **🖼️ 썸네일 & 메타데이터 미리보기** | 감지된 스트림의 썸네일, 해상도, 재생 시간, 용량 및 전달될 헤더(`Referer`, `Cookie`, `Auth`)를 사이드바에서 바로 확인합니다. |
-| **⚡ 초경량 Rust HLS 엔진** | Python/`yt-dlp` 없이 `tokio` + `reqwest` + `ffmpeg`만으로 동작하며, 멀티스레드 세그먼트 병렬 다운로드, AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 무손실 병합을 지원합니다. |
+| **⚡ 초경량 Rust HLS 엔진** | Python/`yt-dlp` 설치 없이 엔진과 약 3MB짜리 전용 `ffmpeg`만으로 동작하며, 멀티스레드 세그먼트 병렬 다운로드, AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4) 무손실 병합을 지원합니다. |
 | **🛡️ 헤더 자동 전달 & CDN 호환** | 브라우저 요청의 `Referer`, `Origin`, `Cookie`, `User-Agent`, `Authorization`을 엔진에 전달하며, HTTP/1.1 Title-Case 헤더 직렬화로 Cloudflare 등 CDN 차단을 회피합니다. |
 | **🖥️ 네이티브 데스크톱 통합** | Tauri 데스크톱 앱(`metube-desktop`), 시스템 트레이, Firefox Native Messaging 연동을 통해 브라우저에서 클릭 시 백그라운드 엔진을 자동 기동합니다. |
 
@@ -49,10 +49,10 @@ flowchart LR
 
 | 경로 | 역할 |
 | :--- | :--- |
-| [`rust-engine/`](rust-engine) | 순수 Rust(`axum` + `tokio` + `reqwest`) 기반 HLS/직접 스트림 다운로드 엔진 및 내장 웹 GUI (`127.0.0.1:8081`) |
+| [`rust-engine/`](rust-engine) | 순수 Rust(`axum` + `tokio` + `reqwest`) 기반 HLS/직접 스트림 다운로드 엔진, 내장 웹 GUI (`127.0.0.1:8081`), Firefox Native Messaging 호스트 |
 | [`desktop-tauri/`](desktop-tauri) | 로컬 엔진 수명 주기와 시스템 트레이를 관리하는 Tauri 데스크톱 앱 (`metube-desktop`) |
 | [`extension-firefox/`](extension-firefox) | Firefox 사이드바 미디어 스니퍼 확장(`manifest.json` MV2) 및 AMO 서명/배포 스크립트(`release-amo.sh`) |
-| [`tray/`](tray) · [`native-host/`](native-host) | 데스크톱 런처(`tray/metube_app.sh`), Python 트레이, Firefox Native Messaging 호스트(`metube_native_host.py`) |
+| [`tray/`](tray) | 데스크톱 런처(`tray/metube_app.sh`) |
 | [`install-desktop-app.sh`](install-desktop-app.sh) | `~/.local/share/applications/metube.desktop` 및 Firefox Native Messaging 매니페스트 등록 스크립트 |
 | [`app/`](app) · [`ui/`](ui) | 업스트림 MeTube(`alexta69/metube`) Python/Angular 원본 및 데스크톱 서비스 연동 수정분 |
 
@@ -64,6 +64,7 @@ flowchart LR
 ```bash
 cd rust-engine
 cargo build --release
+./build-ffmpeg.sh   # 전용 ffmpeg 빌드 (시스템 ffmpeg이 있으면 생략 가능)
 ```
 
 ### 2. Tauri 데스크톱 앱 빌드 (선택)

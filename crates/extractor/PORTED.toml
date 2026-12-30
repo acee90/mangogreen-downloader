@@ -15,3 +15,16 @@ source = "yt_dlp/extractor/streamable.py"
 version = "2026.12.12"
 check = "https://streamable.com/moo"
 left_out = []
+
+[[site]]
+name = "youtube"
+source = "yt_dlp/extractor/youtube/_video.py"
+version = "2026.12.12"
+check = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+left_out = ["live broadcasts", "playlists and channels", "login", "clients that need JavaScript or PO tokens", "subtitles"]
+
+[[site]]
+name = "youtube-clients"
+source = "yt_dlp/extractor/youtube/_base.py"
+version = "2026.12.12"
+left_out = ["all clients but visionos and ios_producer"]

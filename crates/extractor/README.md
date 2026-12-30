@@ -2,7 +2,7 @@
 
 페이지 주소에서 받을 수 있는 영상을 찾습니다. yt-dlp의 사이트별 추출기를 필요한 만큼만 Rust로 옮긴 것입니다.
 
-지원 사이트: Streamable, CHZZK(다시보기와 업로드 영상)
+지원 사이트: 유튜브(일반 영상과 Shorts, 로그인 없이 볼 수 있는 것), Streamable, CHZZK(다시보기와 업로드 영상)
 
 ## 사이트 추가
 1. `src/sites/`에 파일을 하나 만들고 `src/sites/mod.rs`에 등록합니다. 구조는 `tests/example.rs`를 참고하세요.

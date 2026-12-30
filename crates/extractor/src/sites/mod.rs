@@ -2,13 +2,14 @@
 
 mod chzzk;
 mod streamable;
+mod youtube;
 
 use regex::Regex;
 use url::Url;
 
 use crate::Extractor;
 
-static SITES: &[&dyn Extractor] = &[&chzzk::Chzzk, &streamable::Streamable];
+static SITES: &[&dyn Extractor] = &[&chzzk::Chzzk, &streamable::Streamable, &youtube::YouTube];
 
 /// The extractor for the URL, or `None` if the site is not supported.
 pub fn find(url: &Url) -> Option<&'static dyn Extractor> {
@@ -39,6 +40,11 @@ mod tests {
             "https://streamable.com/dnd1",
             "https://streamable.com/e/dnd1?autoplay=1",
             "https://chzzk.naver.com/video/1980",
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "https://m.youtube.com/watch?list=PL1&v=jNQXAC9IVRw&t=3s",
+            "https://youtube.com/shorts/jNQXAC9IVRw?feature=share",
+            "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+            "https://youtu.be/jNQXAC9IVRw?si=x",
             "https://chzzk.naver.com/live/c68b8ef525fb3d2fa146344d84991753",
         ] {
             assert!(find(&parse(address)).is_some(), "{address}");
@@ -49,6 +55,11 @@ mod tests {
             "https://example.com/?u=https://streamable.com/dnd1",
             "https://chzzk.naver.com/",
             "https://news.naver.com/v/1",
+            "https://www.youtube.com/playlist?list=PL1",
+            "https://www.youtube.com/@channel/videos",
+            "https://www.youtube.com/embed/videoseries?list=PL1",
+            "https://youtu.be/",
+            "https://notyoutube.com/watch?v=jNQXAC9IVRw",
         ] {
             assert!(find(&parse(address)).is_none(), "{address}");
         }

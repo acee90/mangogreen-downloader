@@ -19,14 +19,14 @@
 2. `./mangogreen doctor`로 확인합니다.
 3. 사용자에게 웹 화면 주소와 저장 폴더를 알려 줍니다. 웹 화면에는 비밀번호가 없고, 기본 설정에서는 이 컴퓨터에서만 열립니다.
 
-업데이트는 `git pull && ./mangogreen setup`입니다. Firefox 확장은 사용자가 브라우저에서 직접 설치합니다(`extension-firefox/README.md`).
+업데이트는 `git pull && ./mangogreen setup`입니다. 예전 기본 폴더인 `~/Downloads/metube`가 있으면 `~/Downloads/mangogreen`으로 이름을 바꿔 파일과 기록을 이어 씁니다. 바꿨다고 출력되면 사용자에게 알려 주세요. Firefox 확장은 사용자가 브라우저에서 직접 설치합니다(`extension-firefox/README.md`).
 
 ## 설정 바꾸기
 저장소 루트의 `.env`를 고치고 `./mangogreen setup`을 실행하면 적용됩니다. 전체 목록은 `README.md`에 있습니다.
 
 | 하고 싶은 일 | `.env` |
 |---|---|
-| 저장 폴더 바꾸기 (기본 `~/Downloads/metube`) | `MANGOGREEN_DIR=/절대/경로` (`~`는 풀어서 적기). 아래 순서를 따르세요. |
+| 저장 폴더 바꾸기 (기본 `~/Downloads/mangogreen`) | `MANGOGREEN_DIR=/절대/경로` (`~`는 풀어서 적기). 아래 순서를 따르세요. |
 | 포트 바꾸기 (기본 `8081`) | `MANGOGREEN_PORT=8091`. Firefox 확장 설정의 엔진 주소도 바꿔야 합니다. |
 | 다른 기기에서 접속 | `MANGOGREEN_BIND=0.0.0.0`. **비밀번호가 없다는 점을 알리고 먼저 확인받으세요.** 다른 기기에서는 `http://<이 컴퓨터의 내부 IP>:<포트>`로 접속하고, 안 되면 방화벽을 확인합니다. |
 | Firefox 로그인 쓰기 | `COMPOSE_FILE=compose.yaml:compose.firefox.yaml`. **먼저 사용자에게 물어보세요.** Firefox 폴더가 `~/.mozilla/firefox`가 아니면 `FIREFOX_DIR`도 적습니다(`README.md`의 표). 적용한 뒤 사용자가 웹 화면 설정에서 "Firefox 쿠키 사용"을 켜야 합니다. |

@@ -9,7 +9,7 @@ TAURI_BIN="${REPO_ROOT}/desktop-tauri/target/release/metube-desktop"
 export HOST="${HOST:-127.0.0.1}"
 export PORT="${PORT:-8081}"
 export METUBE_URL="${METUBE_URL:-http://${HOST}:${PORT}}"
-export DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads/metube}"
+export DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads/mangogreen}"
 export STATE_DIR="${STATE_DIR:-$DOWNLOAD_DIR/.metube}"
 
 OPEN_GUI=1

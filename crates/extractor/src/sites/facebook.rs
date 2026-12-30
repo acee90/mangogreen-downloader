@@ -44,6 +44,10 @@ impl Extractor for Facebook {
         video_id(url).or(short_id(url)).is_some() || embedded(url).is_some()
     }
 
+    fn login_page(&self, _: &Url) -> Url {
+        parse("https://www.facebook.com/")
+    }
+
     async fn extract(&self, ctx: &Context<'_>, url: &Url) -> Result<MediaInfo> {
         let mut address = embedded(url).unwrap_or_else(|| url.clone());
         // Older kinds of addresses lead to a login or an old player, though the video is public.

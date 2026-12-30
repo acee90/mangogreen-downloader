@@ -99,6 +99,8 @@ docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸�
 | `METUBE_PORT` | `8081` | 접속할 포트 |
 | `METUBE_BIND` | `127.0.0.1` | 휴대폰 등 다른 기기에서도 쓰려면 `0.0.0.0`. **비밀번호가 없으므로 집 안 네트워크에서만 여세요** |
 | `PUID` / `PGID` | `1000` | 파일 소유자 번호 (`id -u`, `id -g`) |
+| `COMPOSE_FILE` | `compose.yaml` | `compose.yaml:compose.firefox.yaml`이면 설정 화면의 "Firefox 쿠키 사용"을 쓸 수 있음. **컨테이너에 Firefox 프로필(모든 사이트의 쿠키와 저장된 비밀번호 파일)이 보이므로 `METUBE_BIND`를 바꾸지 않았을 때만 쓰세요** |
+| `FIREFOX_DIR` | `~/.mozilla/firefox` | 위 설정에서 연결할 Firefox 폴더. Snap은 `~/snap/firefox/common/.mozilla/firefox`, 새로 설치한 Firefox 147 이상은 `~/.config/mozilla/firefox` |
 
 데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요.
 
@@ -113,6 +115,7 @@ docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸�
 | `DOWNLOAD_DIR` | `~/Downloads/metube` | 다운로드 파일 저장 경로 |
 | `DOWNLOAD_DIR_FIXED` | (없음) | `true`면 화면에서 저장 폴더를 바꿀 수 없음. Docker 이미지의 기본값 |
 | `STATE_DIR` | `$DOWNLOAD_DIR/.metube` | 기록(`rust_history.json`)·설정(`rust_settings.json`)·임시 세그먼트 경로 |
+| `FIREFOX_DIR` | (자동) | 쿠키를 읽을 Firefox 폴더. 비워 두면 일반, Snap, Flatpak 설치 위치에서 최근에 쓴 프로필을 찾음. `HOST`나 `CORS_ALLOWED_ORIGINS`로 다른 곳에서도 접속할 수 있게 한 엔진에서는 이 값을 지정해야만 쿠키를 쓸 수 있는데, **접속할 수 있는 누구나 내 로그인으로 받을 수 있게 되므로** 권장하지 않음 |
 | `MAX_CONCURRENT_DOWNLOADS` | `3` | 동시 다운로드 작업 수 (`1`~`10`) |
 | `HLS_CONCURRENCY` | `8` | HLS 세그먼트 병렬 다운로드 스레드 수 (`1`~`32`) |
 | `CORS_ALLOWED_ORIGINS` | (없음) | 엔진을 호출할 수 있는 다른 웹사이트의 Origin 목록(쉼표로 구분). 엔진 화면과 브라우저 확장은 항상 허용되며, 도메인 이름(리버스 프록시 등)으로 접속할 때도 그 주소를 등록해야 함. `*`는 모든 웹사이트를 허용하므로 권장하지 않음 |

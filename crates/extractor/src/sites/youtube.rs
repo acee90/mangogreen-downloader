@@ -161,6 +161,10 @@ impl Extractor for YouTube {
         video_id(url).is_some()
     }
 
+    fn login_page(&self, _: &Url) -> Url {
+        parse("https://www.youtube.com/")
+    }
+
     async fn extract(&self, ctx: &Context<'_>, url: &Url) -> Result<MediaInfo> {
         let id = video_id(url).ok_or_else(|| ExtractError::missing("video id"))?;
         let page = Request::get(parse("https://www.youtube.com/watch"))

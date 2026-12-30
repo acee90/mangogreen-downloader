@@ -1,4 +1,5 @@
 mod downloader;
+mod firefox;
 mod models;
 mod native_host;
 mod net;

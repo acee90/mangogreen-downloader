@@ -259,6 +259,12 @@
       gap: 6px;
       flex-wrap: wrap;
     }
+    .field label.check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
     .hint {
       font-size: 12px;
       color: #94a3b8;
@@ -442,6 +448,11 @@
         </div>
       </div>
 
+      <div class="field">
+        <label class="check"><input id="firefoxCookiesInput" type="checkbox"> 로그인이 필요한 영상에 Firefox 쿠키 사용</label>
+        <p class="hint">로그인 없이 받지 못했을 때만, 이 엔진이 있는 컴퓨터의 Firefox에서 그 사이트의 쿠키를 읽어 다시 시도합니다. 아직 되지 않는 사이트도 있습니다.</p>
+      </div>
+
       <div>
         <button id="saveSettingsBtn" type="button" class="btn btn-primary">설정 저장</button>
       </div>
@@ -463,6 +474,7 @@
       const tabSettings = document.getElementById('tabSettings');
       const downloadsView = document.getElementById('downloadsView');
       const settingsView = document.getElementById('settingsView');
+      const firefoxCookiesInput = document.getElementById('firefoxCookiesInput');
       const summaryText = document.getElementById('summaryText');
       const currentDirText = document.getElementById('currentDirText');
       const queueSection = document.getElementById('queueSection');
@@ -849,6 +861,7 @@
           setRetentionMode(s.done_retention_mode || 'keep');
           maxConcurrentInput.value = s.max_concurrent_downloads || 3;
           hlsConcurrencyInput.value = s.hls_concurrency || 8;
+          firefoxCookiesInput.checked = Boolean(s.firefox_cookies);
           currentDirText.textContent = `저장 위치: ${s.download_dir}`;
         } catch {
           // ignore
@@ -907,6 +920,7 @@
               done_retention_mode: selectedRetentionMode,
               max_concurrent_downloads: Number(maxConcurrentInput.value),
               hls_concurrency: Number(hlsConcurrencyInput.value),
+              firefox_cookies: firefoxCookiesInput.checked,
             }),
           });
           const data = await res.json();

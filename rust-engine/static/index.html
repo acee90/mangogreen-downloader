@@ -88,6 +88,8 @@
     }
     .add-url { flex: 1 1 320px; }
     .add-prefix { flex: 0 1 200px; }
+    .add-quality { flex: 0 0 auto; }
+    a.btn { text-decoration: none; }
     .tabs {
       display: flex;
       gap: 6px;
@@ -335,6 +337,16 @@
     .stepper-btn:hover {
       background: #334155;
     }
+    @media (max-width: 600px) {
+      .container { padding: 12px 10px 32px; }
+      /* Below 16px, phones zoom in when a field is tapped. */
+      input[type="text"], input[type="url"], input[type="number"], select { font-size: 16px; }
+      .add-url, .add-prefix { flex: 1 1 100%; min-width: 0; }
+      .add-quality, .add-bar .btn { flex: 1 1 auto; }
+      .btn, .btn-sm { min-height: 40px; padding: 8px 12px; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
+      .actions { flex-wrap: wrap; }
+      #currentDirText { overflow-wrap: anywhere; }
+    }
   </style>
 </head>
 <body>
@@ -344,12 +356,22 @@
         <h1>MeTube Rust Engine</h1>
         <span id="healthBadge" class="badge">연결 확인 중…</span>
       </div>
-      <button id="openFolderBtn" type="button" class="btn">저장 폴더 열기</button>
+      <button id="openFolderBtn" type="button" class="btn hidden">저장 폴더 열기</button>
     </header>
 
     <form id="addForm" class="add-bar">
-      <input id="addUrlInput" class="add-url" type="url" placeholder="스트림 URL (.m3u8 / .mp4) 직접 입력" required>
-      <input id="addPrefixInput" class="add-prefix" type="text" placeholder="파일명 (선택)">
+      <input id="addUrlInput" class="add-url" type="url" placeholder="영상 페이지나 스트림 주소" aria-label="영상 주소" required>
+      <input id="addPrefixInput" class="add-prefix" type="text" placeholder="파일명 (선택)" aria-label="파일명 (선택)">
+      <select id="qualitySelect" class="add-quality" aria-label="화질">
+        <option value="best">최고 화질</option>
+        <option value="2160">4K (2160p)</option>
+        <option value="1440">1440p</option>
+        <option value="1080">1080p</option>
+        <option value="720">720p</option>
+        <option value="480">480p</option>
+        <option value="360">360p</option>
+        <option value="audio">소리만</option>
+      </select>
       <button id="addSubmitBtn" type="submit" class="btn btn-primary">다운로드 추가</button>
     </form>
 
@@ -435,6 +457,7 @@
       const addForm = document.getElementById('addForm');
       const addUrlInput = document.getElementById('addUrlInput');
       const addPrefixInput = document.getElementById('addPrefixInput');
+      const qualitySelect = document.getElementById('qualitySelect');
       const alertBox = document.getElementById('alertBox');
       const tabDownloads = document.getElementById('tabDownloads');
       const tabSettings = document.getElementById('tabSettings');
@@ -451,6 +474,12 @@
       const hlsConcurrencyInput = document.getElementById('hlsConcurrencyInput');
       const saveSettingsBtn = document.getElementById('saveSettingsBtn');
       let selectedRetentionMode = 'keep';
+
+      const QUALITY_KEY = 'metube.quality';
+      // Files can be fetched where the folder cannot be opened: on another device or from a container.
+      const onThisComputer = /^(localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname);
+      let offerFiles = !onThisComputer;
+      let lastDone = null;
 
       function setRetentionMode(mode) {
         selectedRetentionMode = mode || 'keep';
@@ -740,6 +769,15 @@
             actions.appendChild(copyErrBtn);
           }
 
+          if (!isErr && entry.filename && offerFiles) {
+            const fileLink = document.createElement('a');
+            fileLink.className = 'btn btn-sm btn-primary';
+            fileLink.textContent = '내려받기';
+            fileLink.href = `/file?id=${encodeURIComponent(entry.url)}`;
+            fileLink.download = entry.filename;
+            actions.prepend(fileLink);
+          }
+
           if (!isErr && entry.filename) {
             const delFileBtn = document.createElement('button');
             delFileBtn.type = 'button';
@@ -761,6 +799,15 @@
         doneSection.appendChild(list);
       }
 
+      // Replacing a button while it is being pressed would lose the click.
+      let pressing = false;
+      document.addEventListener('pointerdown', () => { pressing = true; });
+      for (const type of ['pointerup', 'pointercancel']) {
+        // The click comes right after the pointer is released.
+        document.addEventListener(type, () => setTimeout(() => { pressing = false; }, 0));
+      }
+      window.addEventListener('blur', () => { pressing = false; });
+
       async function refreshHistory() {
         try {
           const res = await fetch('/history');
@@ -771,10 +818,15 @@
           const totalSpeed = queue.reduce((acc, q) => acc + (typeof q.speed === 'number' ? q.speed : 0), 0);
           const spdText = formatBytes(totalSpeed);
           summaryText.textContent = `진행 중 ${queue.length}개` + (spdText ? ` (${spdText}/s)` : '') + ` · 완료/오류 ${done.length}개`;
-          renderQueue(queue);
-          renderDone(done);
           healthBadge.className = 'badge ok';
           healthBadge.textContent = '실행 중';
+          if (pressing) return;
+          renderQueue(queue);
+          const doneState = JSON.stringify([offerFiles, done]);
+          if (doneState !== lastDone) {
+            renderDone(done);
+            lastDone = doneState;
+          }
         } catch {
           healthBadge.className = 'badge err';
           healthBadge.textContent = '연결 끊김';
@@ -870,14 +922,15 @@
         showAlert('');
         const url = addUrlInput.value.trim();
         if (!url) return;
+        const audioOnly = qualitySelect.value === 'audio';
         try {
           const res = await fetch('/add', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               url,
-              download_type: 'video',
-              quality: 'best',
+              download_type: audioOnly ? 'audio' : 'video',
+              quality: audioOnly ? 'best' : qualitySelect.value,
               format: 'any',
               custom_name_prefix: addPrefixInput.value.trim(),
             }),
@@ -896,11 +949,42 @@
       });
 
       openFolderBtn.addEventListener('click', () => {
-        fetch('/open-folder', { method: 'POST' }).catch(() => {});
+        fetch('/open-folder', { method: 'POST' })
+          .then(async (res) => {
+            if (!res.ok) showAlert((await res.json()).msg || '폴더 열기 실패', true);
+          })
+          .catch((err) => showAlert(`폴더 열기 실패: ${err.message}`, true));
+      });
+
+      async function loadAbilities() {
+        try {
+          const version = await (await fetch('/version')).json();
+          const canOpen = onThisComputer && version.can_open_folder === true;
+          openFolderBtn.classList.toggle('hidden', !canOpen);
+          offerFiles = !canOpen;
+        } catch {
+          // Keep what the address told.
+        }
+      }
+
+      try {
+        const saved = localStorage.getItem(QUALITY_KEY);
+        if (Array.from(qualitySelect.options).some((option) => option.value === saved)) {
+          qualitySelect.value = saved;
+        }
+      } catch {
+        // Storage can be blocked.
+      }
+      qualitySelect.addEventListener('change', () => {
+        try {
+          localStorage.setItem(QUALITY_KEY, qualitySelect.value);
+        } catch {
+          // Storage can be blocked.
+        }
       });
 
       loadSettings();
-      refreshHistory();
+      loadAbilities().then(refreshHistory);
       setInterval(refreshHistory, 1000);
     })();
   </script>

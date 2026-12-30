@@ -1,12 +1,16 @@
-use axum::extract::{Request, State};
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::body::Body;
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::json;
 use std::net::IpAddr;
+use tower::ServiceExt;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
+use tower_http::services::ServeFile;
 use url::Url;
 
 use crate::downloader;
@@ -29,6 +33,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/add", post(post_add))
         .route("/delete", post(post_delete))
         .route("/settings", get(get_settings).post(post_settings))
+        .route("/file", get(get_file))
         .route("/open-folder", post(post_open_folder))
         .with_state(state)
         .layer(middleware::from_fn_with_state(access, refuse_other_sites))
@@ -140,7 +145,8 @@ async fn refuse_other_sites(
 async fn get_version() -> impl IntoResponse {
     Json(json!({
         "version": "rust-0.1.0",
-        "yt-dlp": "rust-hls"
+        "yt-dlp": "rust-hls",
+        "can_open_folder": can_open_folder(),
     }))
 }
 
@@ -199,6 +205,7 @@ async fn post_add(State(state): State<AppState>, Json(req): Json<AddRequest>) ->
         downloaded_bytes: None,
         estimated_size: None,
         filename: Some(format!("{title}.{ext}")),
+        dir: None,
         thumbnail: None,
         msg: Some("대기 중".to_string()),
         error: None,
@@ -253,9 +260,8 @@ async fn post_delete(
                 if let Some(entry) = guard.done.remove(id) {
                     removed_done = true;
                     if req.delete_files
-                        && let Some(fname) = entry.filename
+                        && let Some(path) = entry.file_path(&download_dir)
                     {
-                        let path = download_dir.join(fname);
                         let _ = tokio::fs::remove_file(path).await;
                     }
                 }
@@ -358,6 +364,72 @@ async fn post_settings(
     )
 }
 
+#[derive(Deserialize)]
+struct FileQuery {
+    id: String,
+}
+
+/// Sends a finished file to the browser, which can be on another device.
+async fn get_file(
+    State(state): State<AppState>,
+    Query(query): Query<FileQuery>,
+    request: Request,
+) -> Response {
+    let current_dir = state.settings.read().await.download_path();
+    let path = {
+        let guard = state.store.read().await;
+        guard
+            .done
+            .get(&query.id)
+            .and_then(|entry| entry.file_path(&current_dir))
+    };
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            "파일을 찾을 수 없습니다. 옮기거나 지웠을 수 있습니다.",
+        )
+            .into_response()
+    };
+    let Some(path) = path else {
+        return not_found();
+    };
+    // Answers range requests, so that browsers can continue a download that was cut off.
+    let Ok(response) = ServeFile::new(&path).oneshot(request).await;
+    if response.status() == StatusCode::NOT_FOUND {
+        return not_found();
+    }
+    let mut response = response.map(Body::new);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&content_disposition(&name)) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+/// Header values are ASCII only, so the name is percent-encoded (RFC 6266).
+fn content_disposition(name: &str) -> String {
+    let mut encoded = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("attachment; filename*=UTF-8''{encoded}")
+}
+
+/// False in a container or on a server, where there is no desktop to show a folder on.
+fn can_open_folder() -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("xdg-open").is_file()))
+}
+
 async fn post_open_folder(State(state): State<AppState>) -> impl IntoResponse {
     let dir = state.settings.read().await.download_path();
     let _ = tokio::fs::create_dir_all(&dir).await;
@@ -403,6 +475,81 @@ mod tests {
             Some("http://evil.example:8081")
         ));
         assert!(!local("evil.example:8081", None));
+    }
+
+    #[tokio::test]
+    async fn finished_files_can_be_fetched_and_deleted() {
+        let root = std::env::temp_dir().join(format!("metube-file-test-{}", std::process::id()));
+        let old_dir = root.join("old");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        std::fs::write(root.join("secret.mp4"), "secret").unwrap();
+        std::fs::write(old_dir.join("영상 #1.mp4"), "0123456789").unwrap();
+
+        let mut config = Config::from_env();
+        config.host = "127.0.0.1".to_string();
+        // The setting was changed after the download.
+        config.download_dir = root.join("new");
+        config.state_dir = root.join("state");
+        let state = AppState::new(config);
+        for (id, status, filename) in [
+            ("http://a/?x=1&y=2", "finished", "영상 #1.mp4"),
+            ("http://a/up", "finished", "../secret.mp4"),
+            ("http://a/err", "error", "영상 #1.mp4"),
+            ("http://a/gone", "finished", "gone.mp4"),
+        ] {
+            let entry = serde_json::from_value(json!({
+                "id": id, "title": "", "url": id, "quality": "best", "download_type": "video",
+                "format": "any", "status": status, "filename": filename, "dir": old_dir,
+                "timestamp": 0,
+            }))
+            .unwrap();
+            state.store.write().await.done.insert(id.to_string(), entry);
+        }
+        let app = build_router(state);
+        let get = async |id: &str, range: Option<&str>| {
+            let id: String = url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
+            let mut request = Request::get(format!("/file?id={id}")).header("host", "127.0.0.1");
+            if let Some(range) = range {
+                request = request.header("range", range);
+            }
+            let request = request.body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let (parts, body) = response.into_parts();
+            let body = axum::body::to_bytes(body, 1000).await.unwrap();
+            (parts.status, parts.headers, body)
+        };
+
+        let (status, headers, body) = get("http://a/?x=1&y=2", None).await;
+        assert_eq!((status, &body[..]), (StatusCode::OK, &b"0123456789"[..]));
+        assert_eq!(
+            headers["content-disposition"],
+            "attachment; filename*=UTF-8''%EC%98%81%EC%83%81%20%231.mp4"
+        );
+        let (status, _, body) = get("http://a/?x=1&y=2", Some("bytes=4-")).await;
+        assert_eq!(
+            (status, &body[..]),
+            (StatusCode::PARTIAL_CONTENT, &b"456789"[..])
+        );
+        for id in ["http://a/up", "http://a/err", "http://a/gone", "unknown"] {
+            assert_eq!(get(id, None).await.0, StatusCode::NOT_FOUND, "{id}");
+        }
+
+        let delete = json!({
+            "ids": ["http://a/?x=1&y=2", "http://a/up"], "where": "done", "delete_files": true,
+        });
+        let request = Request::post("/delete")
+            .header("host", "127.0.0.1")
+            .header("content-type", "application/json")
+            .body(Body::from(delete.to_string()))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert!(!old_dir.join("영상 #1.mp4").exists());
+        assert!(root.join("secret.mp4").exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

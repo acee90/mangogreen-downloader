@@ -49,6 +49,20 @@ async fn main() {
 }
 
 async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        // Sent by `docker stop` and systemd. As the first process of a container, the engine
+        // would otherwise ignore it.
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            tracing::info!("Shutting down metube-rust-engine");
+            return;
+        }
+    }
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("Shutting down metube-rust-engine");
 }

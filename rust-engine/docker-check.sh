@@ -14,7 +14,9 @@ for _ in $(seq 50); do
 done
 
 fail() { echo "실패: $1" >&2; docker logs "$NAME" >&2; exit 1; }
-docker exec "$NAME" wget -q -O - http://127.0.0.1:8081/ | grep -q '<title>MeTube' || fail "웹 화면이 나오지 않음"
+# 파이프로 넘기면 grep이 먼저 끝날 때 wget이 실패한 것으로 처리됩니다.
+PAGE="$(docker exec "$NAME" wget -q -O - http://127.0.0.1:8081/)" || fail "응답하지 않음"
+[[ "$PAGE" == *"<title>MeTube"* ]] || fail "웹 화면이 나오지 않음"
 docker exec "$NAME" metube-ffmpeg -version >/dev/null || fail "ffmpeg이 실행되지 않음"
 [[ "$(docker exec "$NAME" stat -c %u:%g /downloads/.metube)" == "1234:1234" ]] || fail "폴더 소유자가 다름"
 [[ "$(docker exec "$NAME" stat -c %u /proc/1)" == "1234" ]] || fail "root로 실행됨"

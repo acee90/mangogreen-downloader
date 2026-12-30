@@ -1,0 +1,159 @@
+//! Runs queued downloads from the URL to the finished file.
+
+mod direct;
+mod error;
+mod fetch;
+mod hls;
+mod limiter;
+mod mux;
+mod progress;
+#[cfg(test)]
+mod tests;
+mod workspace;
+
+use std::path::PathBuf;
+use tokio::sync::watch;
+use url::Url;
+
+use crate::models::{AddRequest, AppState, derive_base_name_and_ext, now_nanos};
+use error::{DownloadError, Result};
+pub use limiter::JobLimiter;
+use progress::Progress;
+use workspace::Workspace;
+
+pub async fn run_download_job(
+    state: AppState,
+    url: String,
+    req: AddRequest,
+    mut cancel_rx: watch::Receiver<bool>,
+) {
+    let _permit = tokio::select! {
+        permit = state.limiter.acquire() => permit,
+        _ = wait_cancelled(&mut cancel_rx) => return,
+    };
+
+    let download_dir = state.settings.read().await.download_path();
+    let workspace = Workspace::new(&state.config.state_dir, &download_dir);
+    let result = tokio::select! {
+        result = download(&state, &url, &req, &download_dir, &workspace) => Some(result),
+        _ = wait_cancelled(&mut cancel_rx) => None,
+    };
+    workspace.clean().await;
+    if let Some(result) = result {
+        finish(&state, url, result, &cancel_rx).await;
+    }
+}
+
+async fn wait_cancelled(rx: &mut watch::Receiver<bool>) {
+    if rx.wait_for(|cancelled| *cancelled).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Moves the entry from the queue to the finished list.
+async fn finish(
+    state: &AppState,
+    url: String,
+    result: Result<(PathBuf, u64)>,
+    cancel_rx: &watch::Receiver<bool>,
+) {
+    let retention_mode = state.settings.read().await.done_retention_mode.clone();
+    {
+        let mut guard = state.store.write().await;
+        // Cancelling happens under the same lock and has already removed the entry. The URL may
+        // have been added again since, so the queue must not be touched.
+        if *cancel_rx.borrow() {
+            if let Ok((path, _)) = result {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+            return;
+        }
+        guard.cancel_txs.remove(&url);
+        let Some(mut entry) = guard.queue.remove(&url) else {
+            return;
+        };
+        entry.timestamp = now_nanos();
+        entry.speed = None;
+        entry.eta = None;
+        let mut should_keep = true;
+        match result {
+            Ok((path, size)) => {
+                entry.status = "finished".to_string();
+                entry.percent = Some(100.0);
+                entry.filename = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                entry.size = Some(size);
+                entry.downloaded_bytes = Some(size);
+                entry.estimated_size = Some(size);
+                entry.msg = Some("완료".to_string());
+                entry.error = None;
+                should_keep = retention_mode != "auto_clear_on_finish";
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                entry.status = "error".to_string();
+                entry.error = Some(msg.clone());
+                entry.msg = Some(msg);
+            }
+        }
+        if should_keep {
+            guard.done.insert(url, entry);
+            if retention_mode == "keep_last_20" && guard.done.len() > 20 {
+                let mut items: Vec<(String, u64)> = guard
+                    .done
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.timestamp))
+                    .collect();
+                items.sort_by_key(|item| std::cmp::Reverse(item.1));
+                for (old_key, _) in items.into_iter().skip(20) {
+                    guard.done.remove(&old_key);
+                }
+            }
+        }
+    }
+    state.persist_done().await;
+}
+
+/// Downloads the URL and returns the finished file and its size.
+async fn download(
+    state: &AppState,
+    url: &str,
+    req: &AddRequest,
+    download_dir: &std::path::Path,
+    workspace: &Workspace,
+) -> Result<(PathBuf, u64)> {
+    tokio::fs::create_dir_all(download_dir)
+        .await
+        .map_err(|e| DownloadError::Io("다운로드 폴더 생성", e))?;
+
+    let headers = fetch::request_headers(req);
+    let audio_only = req.download_type == "audio";
+    let (stem, ext) = derive_base_name_and_ext(url, &req.custom_name_prefix, &req.download_type);
+    let progress = Progress { state, url };
+
+    let parsed = Url::parse(url).map_err(|e| DownloadError::InvalidUrl(e.to_string()))?;
+    let path = parsed.path().to_ascii_lowercase();
+    if path.ends_with(".mpd") {
+        return Err(DownloadError::DashUnsupported);
+    }
+    let mut response = None;
+    if !path.ends_with(".m3u8") {
+        let resp = direct::open(&state.client, url, &headers).await?;
+        if !direct::content_type(&resp).contains("mpegurl") {
+            response = Some(resp);
+        }
+    }
+
+    let (size, ext) = match response {
+        Some(resp) => {
+            let size = direct::download(progress, &headers, resp, workspace.part()).await?;
+            (size, ext.as_str())
+        }
+        None => {
+            let size =
+                hls::download(progress, &headers, &req.quality, audio_only, workspace).await?;
+            (size, if audio_only { "m4a" } else { "mp4" })
+        }
+    };
+    let file = workspace.publish(download_dir, &stem, ext).await?;
+    Ok((file, size))
+}

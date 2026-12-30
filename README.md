@@ -40,7 +40,7 @@ git clone https://github.com/acee90/mangogreen-downloader ~/mangogreen-downloade
 cd ~/mangogreen-downloader
 ./mangogreen setup
 ```
-처음에는 내 컴퓨터에서 빌드하느라 5~15분 걸립니다. 끝나면 웹 화면 주소와 저장 폴더가 나옵니다.
+약 10MB의 이미지를 내려받아 켭니다. 끝나면 웹 화면 주소와 저장 폴더가 나옵니다. 일반 PC(amd64)와 애플 실리콘 맥, 라즈베리파이(arm64)에서 쓸 수 있습니다.
 
 ### 3. 열기
 브라우저에서 **<http://127.0.0.1:8081>** 을 엽니다. 받은 파일은 내 컴퓨터의 `~/Downloads/mangogreen`에 저장됩니다. 컴퓨터를 다시 켜면 Docker와 함께 저절로 켜집니다. Docker Desktop은 설정에서 로그인할 때 시작하도록 켜 두세요.
@@ -60,6 +60,29 @@ https://github.com/acee90/mangogreen-downloader 를 ~/mangogreen-downloader 에 
 
 ```text
 ~/mangogreen-downloader 의 docs/ai-agent.md 를 읽고 문제를 찾아 고쳐 줘. 증상: (겪은 일)
+```
+</details>
+
+<details>
+<summary><b>NAS처럼 저장소를 클론하기 어려운 곳에 설치하기</b></summary>
+
+아래 내용을 `compose.yaml`로 저장하고 `docker compose up -d`를 실행합니다. `/path/to/downloads` 두 곳은 미리 만들어 둔 저장 폴더로, `PUID`와 `PGID`는 그 폴더 주인의 번호로 바꾸세요. 업데이트는 `docker compose pull && docker compose up -d`입니다.
+
+```yaml
+services:
+  downloader:
+    image: ghcr.io/acee90/mangogreen-downloader:latest
+    container_name: mangogreen-downloader
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    volumes:
+      - /path/to/downloads:/downloads
+    environment:
+      HOST_DOWNLOAD_DIR: /path/to/downloads   # 웹 화면에 보여 줄 폴더 위치
+      PUID: 1000
+      PGID: 1000
+      MANGOGREEN_PASSWORD: 'CHANGE'   # 8자 이상으로 바꿔야 켜집니다. $는 $$로 적으세요
 ```
 </details>
 
@@ -96,6 +119,7 @@ nano .env              # 바꿀 줄의 맨 앞 #을 지우고 값을 고칩니�
 | `MANGOGREEN_BIND` | `127.0.0.1` | 다른 기기에서도 쓰려면 `0.0.0.0`. **비밀번호를 함께 정하세요** |
 | `MANGOGREEN_PASSWORD` | (없음) | 웹 화면과 확장에 로그인을 요구함. 8자 이상, 작은따옴표로 감싸기 |
 | `PUID` / `PGID` | `1000` | 받은 파일의 주인 (`id -u`, `id -g`). `setup`이 필요하면 적어 줌 |
+| `MANGOGREEN_VERSION` | `latest` | 새 버전에 문제가 있을 때 되돌릴 버전. 예: `sha-1a2b3c4` ([버전 목록](https://github.com/acee90/mangogreen-downloader/pkgs/container/mangogreen-downloader)) |
 | `CORS_ALLOWED_ORIGINS` | (없음) | 도메인 이름(리버스 프록시 등)으로 접속할 때 그 주소. 쉼표로 구분 |
 | `COMPOSE_FILE` | `compose.yaml` | `compose.yaml:compose.firefox.yaml`이면 이 컴퓨터의 Firefox 쿠키를 쓸 수 있음. `MANGOGREEN_BIND`를 바꿨다면 쓰지 마세요 |
 | `FIREFOX_DIR` | `~/.mozilla/firefox` | 위 설정에서 쓸 Firefox 폴더. Snap은 `~/snap/firefox/common/.mozilla/firefox`, 새로 설치한 Firefox 147 이상은 `~/.config/mozilla/firefox`를 전체 경로로 적음 |
@@ -137,9 +161,9 @@ UUID=<디스크 UUID> /mnt/data ext4 defaults,nofail,x-systemd.before=docker.ser
 | 문제 확인 | `./mangogreen doctor` |
 | 끄기 / 다시 켜기 | `./mangogreen stop` / `./mangogreen setup` |
 | 터미널에서 받기 | `./mangogreen get '<주소>'` |
-| 지우기 (받은 파일은 남음) | `docker compose down --rmi local` |
+| 지우기 (받은 파일은 남음) | `docker compose down --rmi all` |
 
-`./mangogreen`을 쓰지 않고 `docker compose up -d --build`로 켜도 됩니다. 이때는 저장 폴더를 먼저 만들고 `PUID`와 `PGID`를 확인하세요.
+`./mangogreen`을 쓰지 않고 `docker compose pull && docker compose up -d`로 켜도 됩니다. 이때는 저장 폴더를 먼저 만들고 `PUID`와 `PGID`를 확인하세요.
 
 예전 데스크톱 앱이나 `metube`라는 이름으로 설치했다면 [이전 버전에서 옮기기](docs/upgrade.md)를 먼저 읽으세요.
 

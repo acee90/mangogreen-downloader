@@ -17,3 +17,6 @@ rm -f ~/.local/share/applications/metube.desktop ~/.mozilla/native-messaging-hos
 파이썬 서버와 그 웹 화면은 없어졌습니다. 채널 구독, 재생목록, 자막, 코덱 선택, 쿠키 파일 업로드는 MangoGreen Downloader에 없습니다. 필요하면 원본 [MeTube](https://github.com/alexta69/metube)를 쓰세요.
 
 받은 파일은 그대로 남습니다. 저장소에 남은 `app/`, `ui/`, `.venv/` 폴더는 지워도 됩니다.
+
+## 내 컴퓨터에서 빌드한 이미지를 썼다면
+이제 GitHub에서 완성된 이미지를 받습니다. `./mangogreen setup`으로 업데이트한 뒤, 남은 이전 이미지는 `docker image rm mangogreen-downloader`로 지워도 됩니다.

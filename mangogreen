@@ -66,13 +66,62 @@ web_host() {
 }
 connects() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
 
+# 이미지에 들어가는 파일
+ENGINE_FILES=(Cargo.toml Cargo.lock crates rust-engine)
+
+# 엔진 코드가 GitHub의 master와 다른지. 다르면 GitHub의 이미지에는 그 내용이 없습니다.
+is_modified() {
+  # 압축 파일로 받았거나 git을 쓸 수 없으면 알 수 없습니다.
+  git rev-parse HEAD >/dev/null 2>&1 || return 1
+  [[ "$(git remote get-url origin 2>/dev/null)" =~ [:/]acee90/(mangogreen|video)-downloader(\.git)?/?$ ]] || return 0
+  [[ -n "$(git status --porcelain -- "${ENGINE_FILES[@]}")" ]] ||
+    ! git diff --quiet HEAD origin/master -- "${ENGINE_FILES[@]}" 2>/dev/null
+}
+
+# GitHub에서 만든 이미지에만 있는 커밋 번호. 사용법: revision <container|image> <이름>
+revision() {
+  local id
+  id="$(docker "$1" inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$2" 2>/dev/null)" || return 0
+  echo "${id:0:7}"
+}
+
+# 이미지를 받거나 빌드합니다. 3번 출력은 화면입니다.
+get_image() {
+  local image id
+  image="$(config image)"
+  if [[ "$image" == *:latest ]] && is_modified; then
+    echo "엔진 코드가 GitHub의 최신 코드와 달라 직접 빌드합니다. 처음에는 5~15분 걸립니다." >&3
+    docker compose build
+    return
+  fi
+  echo "이미지를 내려받습니다 (약 10MB)." >&3
+  if docker pull "$image"; then
+    id="$(revision image "$image")"
+    if [[ "$image" == *:latest && -n "$id" ]] && git merge-base --is-ancestor "$id" HEAD 2>/dev/null &&
+      ! git diff --quiet "$id" HEAD -- "${ENGINE_FILES[@]}"; then
+      echo "! 최신 코드의 이미지가 아직 올라오지 않아 이전 이미지($id)로 켭니다. 30분쯤 뒤에 다시 실행하세요." >&3
+    fi
+  elif [[ -n "$(revision image "$image")" ]]; then
+    echo "! 새 이미지를 받지 못해 이미 있는 이미지로 켭니다." >&3
+  elif [[ "$image" == *:latest ]]; then
+    echo "! 이미지를 받지 못해 직접 빌드합니다. 5~15분 걸립니다. 중간에 끊겨도 다시 실행하면 이어집니다." >&3
+    docker compose build
+  else
+    # 다른 코드를 그 버전의 이름으로 빌드하지 않습니다.
+    echo "이미지를 받지 못했습니다: $image. .env의 MANGOGREEN_VERSION을 확인하세요."
+    return 1
+  fi
+}
+
 # if 안에서 부르므로 set -e가 듣지 않습니다. 실패할 수 있는 줄은 || return으로 끝냅니다.
 start() {
-  docker compose build || return
+  get_image || return
   use_new_folder "$1" || return
   # Docker가 만들면 root 소유가 됩니다.
   mkdir -p "$1" || return
-  docker compose up -d --remove-orphans --wait
+  docker compose up -d --no-build --remove-orphans --wait || return
+  # 업데이트하면 남는, 이름이 없어진 이전 이미지
+  docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/acee90/mangogreen-downloader || true
 }
 
 # 기본 폴더의 예전 이름은 metube입니다. 받은 파일과 기록을 이어 쓰도록 폴더 이름만 바꿉니다.
@@ -125,28 +174,34 @@ setup() {
   elif [[ -n "$owner" ]]; then
     fail "다른 폴더에서 이미 설치했습니다: $owner" "그 폴더의 ./mangogreen을 쓰거나, 먼저 그 폴더에서 docker compose down을 실행하세요."
   fi
-  # 몇 분 걸리는 빌드가 끝난 뒤에야 실패하지 않게 미리 확인합니다.
+  # 이미지를 받거나 빌드한 뒤에야 실패하지 않게 미리 확인합니다.
   if connects "$host" "$port" &&
     [[ -z "$(docker ps -q --filter "publish=$port" --filter "label=com.docker.compose.project.working_dir=$ROOT")" ]]; then
     fail "$port 포트를 다른 프로그램이 쓰고 있습니다." \
       ".env에 다른 포트를 적거나(예: MANGOGREEN_PORT=8091) 그 프로그램을 끄세요."
   fi
 
-  echo "빌드하고 켭니다. 처음에는 5~15분 걸립니다. 중간에 끊겨도 다시 실행하면 이어집니다."
+  exec 3>&1
+  local before after
+  before="$(revision container "$NAME")"
   if [[ -t 2 ]]; then
     start "$dir" || fail "켜지 못했습니다." "기록 보기: docker compose logs --tail 50"
   else
-    # 에이전트나 스크립트에는 긴 빌드 기록이 방해만 됩니다.
+    # 에이전트나 스크립트에는 긴 기록이 방해만 됩니다.
     local log
     log="$(mktemp)"
     if ! start "$dir" >"$log" 2>&1; then
       tail -n 30 "$log" >&2
-      fail "켜지 못했습니다." "빌드 기록: $log" "실행 기록 보기: docker compose logs --tail 50"
+      fail "켜지 못했습니다." "설치 기록: $log" "실행 기록 보기: docker compose logs --tail 50"
     fi
     grep '^옮김: ' "$log" || true
     rm -f "$log"
   fi
+  after="$(revision container "$NAME")"
   echo "✓ 설치했습니다."
+  if [[ -n "$before" && "$before" != "$after" ]]; then
+    echo "  엔진 버전: ${after:-직접 빌드} (이전 버전: sha-$before)"
+  fi
   echo "  웹 화면: http://$host:$port ($login)"
   echo "  저장 폴더: $dir"
   echo "  문제가 생기면: '$ROOT/mangogreen' doctor"
@@ -171,6 +226,13 @@ doctor() {
   commit="$(git log -1 --format='%h (%cs)' 2>/dev/null || echo '알 수 없음')"
   [[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] || commit="$commit, 고친 파일 있음"
   ok "코드 버전: $commit"
+  local engine
+  engine="$(revision container "$NAME")"
+  if [[ -n "$engine" ]]; then
+    ok "엔진 버전: sha-$engine (GitHub 이미지)"
+  elif docker container inspect "$NAME" >/dev/null 2>&1; then
+    ok "엔진 버전: 이 컴퓨터에서 빌드함"
+  fi
 
   local dir port bind host
   dir="$(download_dir)"

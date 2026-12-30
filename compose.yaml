@@ -3,10 +3,11 @@
 # 예전 이름인 METUBE_DIR, METUBE_PORT, METUBE_BIND도 계속 읽습니다.
 services:
   downloader:
+    # GitHub에 올려 둔 이미지를 받습니다. 받을 수 없으면 아래 build로 직접 만듭니다.
+    image: "ghcr.io/acee90/mangogreen-downloader:${MANGOGREEN_VERSION:-latest}"
     build:
       context: .
       dockerfile: rust-engine/Dockerfile
-    image: mangogreen-downloader
     container_name: mangogreen-downloader
     restart: unless-stopped
     ports:

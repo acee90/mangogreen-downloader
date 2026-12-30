@@ -15,7 +15,7 @@
 ## 설치
 필요한 것은 Linux나 macOS(Windows는 WSL2)와 실행 중인 Docker(Compose v2 포함)뿐입니다.
 
-1. `./mangogreen setup`을 실행합니다. **처음에는 5~15분 걸립니다.** 명령 시간 제한이 짧으면 백그라운드로 실행하거나 제한을 늘리세요. 중간에 끊겨도 다시 실행하면 끝난 단계는 건너뜁니다.
+1. `./mangogreen setup`을 실행합니다. 약 10MB의 이미지를 내려받습니다. 이미지를 받을 수 없거나 `crates/`나 `rust-engine/`의 코드를 고쳤다면 직접 빌드하며, **이때는 5~15분 걸립니다.** 명령 시간 제한이 짧으면 백그라운드로 실행하거나 제한을 늘리세요. 중간에 끊겨도 다시 실행하면 끝난 단계는 건너뜁니다.
 2. `./mangogreen doctor`로 확인합니다.
 3. 사용자에게 웹 화면 주소와 저장 폴더를 알려 줍니다. 기본 설정에서는 비밀번호가 없고 이 컴퓨터에서만 열립니다.
 
@@ -48,6 +48,7 @@
 | 오류 | 뜻과 할 일 |
 |---|---|
 | 파일 저장이나 생성 실패, Permission denied | 저장 폴더의 권한 문제입니다. `doctor`가 알려 주는 방법대로 고칩니다. |
+| 업데이트한 뒤 생긴 문제 | `setup`이 출력한 이전 버전이나 [버전 목록](https://github.com/acee90/mangogreen-downloader/pkgs/container/mangogreen-downloader)의 `sha-…`를 `.env`의 `MANGOGREEN_VERSION`에 적고 `./mangogreen setup`. 모든 커밋에 이미지가 있지는 않습니다. 해결되면 지우라고 사용자에게 알려 주세요. |
 | 비밀번호를 잊음, 다른 기기를 모두 로그아웃 | `.env`의 `MANGOGREEN_PASSWORD`를 바꾸고 `./mangogreen setup`. 기록과 파일은 남습니다. |
 | 로그인이 필요하거나 볼 권한이 없음 | 사용자가 Firefox 확장으로 받는 것이 가장 안전합니다. |
 | 일시정지된 다운로드 | 사용자가 멈춘 것입니다. 웹 화면의 **재개**를 누를지 물어보세요. |
@@ -67,7 +68,7 @@
 
 1. `AGENTS.md`를 읽습니다. 사이트별 추출기는 `crates/extractor/README.md`를 따릅니다.
 2. 고친 뒤 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`를 통과시킵니다. Rust가 없으면 설치해도 되는지 물어보세요.
-3. `./mangogreen setup`으로 적용하고, 실패했던 주소를 `./mangogreen get`으로 확인합니다.
+3. `./mangogreen setup`으로 적용하고(고친 코드를 빌드합니다. `.git`이 없는 폴더라면 `docker compose up -d --build`, `MANGOGREEN_VERSION`을 적었다면 먼저 지우세요), 실패했던 주소를 `./mangogreen get`으로 확인합니다.
 4. 사용자가 시키기 전에는 커밋하거나 푸시하지 않습니다. 고친 파일이 있으면 다음 `git pull`이 막힐 수 있다고 알려 주세요.
 
 ## 사용자에게 먼저 물어볼 것
@@ -76,4 +77,4 @@
 - `sudo`가 필요한 명령, 다른 프로그램을 끄는 일, 받은 파일이나 저장 폴더 안의 `.metube`(기록과 설정)를 지우는 일.
 
 ## 지우기
-`docker compose down --rmi local`. 받은 파일은 저장 폴더에 그대로 남습니다.
+`docker compose down --rmi all`. 받은 파일은 저장 폴더에 그대로 남습니다.

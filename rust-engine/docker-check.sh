@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 이미지를 켜서 응답, 파일 권한, 병합용 ffmpeg, 종료를 확인합니다. 사용법: docker-check.sh <이미지>
+# 이미지를 켜서 응답, 파일 권한, 병합용 ffmpeg, 종료를 확인합니다. 사용법: docker-check.sh [이미지]
 set -euo pipefail
 
-IMAGE="$1"
+IMAGE="${1:-ghcr.io/acee90/mangogreen-downloader:latest}"
 NAME="mangogreen-check-$$"
 VOLUME="$NAME"
 trap 'docker rm -fv "$NAME" "$NAME-login" >/dev/null 2>&1; docker volume rm "$VOLUME" >/dev/null 2>&1' EXIT

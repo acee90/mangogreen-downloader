@@ -147,7 +147,26 @@ async fn download(
     let mut kind = media;
     let mut response = None;
     if !matches!(kind.as_deref(), Some("m3u8" | "mpd")) {
-        let resp = direct::open(&session, url).await?;
+        let resp = match direct::open(&session, url).await {
+            // Not for files, whose address would have led to the file, and not for pages on this
+            // computer or its network.
+            Err(DownloadError::WebPage) if kind.is_none() && state.public_web.allows(&parsed) => {
+                let session = Session::for_page(state.public_web.clone(), req, &parsed);
+                let site = metube_extractor::ANY_PAGE;
+                let output =
+                    match site::download(progress, site, &parsed, &session, req, workspace).await {
+                        // The page's name turned out to be a local one.
+                        Err(DownloadError::Network(e))
+                            if e == DownloadError::InternalAddress.to_string() =>
+                        {
+                            return Err(DownloadError::WebPage);
+                        }
+                        output => output?,
+                    };
+                return publish(workspace, download_dir, &output.stem, &output.ext).await;
+            }
+            other => other?,
+        };
         if direct::is_dash(&direct::content_type(&resp)) {
             kind = Some("mpd".to_string());
         } else if !direct::is_playlist(&resp) {

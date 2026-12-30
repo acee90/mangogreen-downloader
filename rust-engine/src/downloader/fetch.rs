@@ -43,12 +43,28 @@ pub async fn get(session: &Session, url: &str, headers: HeaderMap) -> Result<Res
     }
 }
 
+/// More than any real page or playlist has. Any website can be asked for one.
+const MAX_DOCUMENT_BYTES: usize = 64 << 20;
+
+/// The body of a page, playlist or API answer.
+pub async fn document(mut resp: Response) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len() + chunk.len() > MAX_DOCUMENT_BYTES {
+            return Err(DownloadError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// A playlist and the address it finally came from, which its relative links refer to.
 pub async fn text(session: &Session, url: &str) -> Result<(String, Url)> {
     with_retry(|| async {
         let resp = get(session, url, HeaderMap::new()).await?;
         let base = resp.url().clone();
-        Ok((resp.text().await?, base))
+        let body = document(resp).await?;
+        Ok((String::from_utf8_lossy(&body).into_owned(), base))
     })
     .await
 }

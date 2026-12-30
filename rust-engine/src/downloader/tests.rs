@@ -225,13 +225,90 @@ async fn only_temporary_errors_are_retried() {
 #[tokio::test]
 async fn web_pages_are_not_saved() {
     let page = || async { axum::response::Html("<html></html>") };
-    let bench = Bench::new(Router::new().route("/watch", get(page))).await;
-    let entry = bench.run("/watch").await;
-    assert_eq!(
-        entry.error.as_deref(),
-        Some(DownloadError::WebPage.to_string().as_str())
-    );
+    let expired = || async { axum::response::Html("<video src=/other.mp4></video>") };
+    let router = Router::new()
+        .route("/watch", get(page))
+        .route("/clip.mp4", get(expired))
+        .route("/other.mp4", get(|| async { media() }));
+    let mut bench = Bench::new(router).await;
+    let web_page = Some(DownloadError::WebPage.to_string());
+    assert_eq!(bench.run("/watch").await.error, web_page);
+    let port = bench.base.rsplit_once(':').unwrap().1.to_string();
+    let by_ip = std::mem::replace(&mut bench.base, format!("http://localhost:{port}"));
+    assert_eq!(bench.run("/watch").await.error, web_page);
+
+    bench.base = by_ip;
+    bench.state.public_web = Web::unrestricted();
+    assert_eq!(bench.run("/watch").await.error, web_page);
+    // The file is gone. Whatever else the server shows instead is not what was asked for.
+    assert_eq!(bench.run("/clip.mp4").await.error, web_page);
     assert!(bench.outputs().is_empty());
+}
+
+#[tokio::test]
+async fn a_video_in_an_unknown_page_is_saved() {
+    let page = || async {
+        axum::response::Html("<title>Clip: 1</title><video><source src='/v/1'></video>")
+    };
+    let video = |headers: HeaderMap| async move {
+        let referer = headers.get("referer").map(|v| v.to_str().unwrap());
+        assert!(referer.unwrap().ends_with("/story"));
+        media()
+    };
+    let router = Router::new()
+        .route("/story", get(page))
+        .route("/v/1", get(video));
+    let mut bench = Bench::new(router).await;
+    bench.state.public_web = Web::unrestricted();
+    let entry = bench.run("/story").await;
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    assert_eq!(bench.outputs(), ["Clip 1.mp4"]);
+}
+
+#[tokio::test]
+async fn a_page_with_only_sound_becomes_an_audio_file() {
+    let page = || async { axum::response::Html("<title>Song</title><audio src='/song.mp3'>") };
+    let router = Router::new()
+        .route("/story", get(page))
+        .route("/song.mp3", get(|| async { media() }));
+    let mut bench = Bench::new(router).await;
+    bench.state.public_web = Web::unrestricted();
+    let entry = bench.run("/story").await;
+    assert_eq!(entry.status, "finished", "{:?}", entry.error);
+    assert_eq!(bench.outputs(), ["Song.mp3"]);
+}
+
+#[tokio::test]
+async fn sound_does_not_replace_a_broken_video() {
+    let page = || async {
+        axum::response::Html(
+            "<title>Movie</title><video src='/gone.m3u8'></video><audio src='/ding.mp3'></audio>",
+        )
+    };
+    let router = Router::new()
+        .route("/story", get(page))
+        .route("/ding.mp3", get(|| async { media() }));
+    let mut bench = Bench::new(router).await;
+    bench.state.public_web = Web::unrestricted();
+    assert_eq!(bench.run("/story").await.status, "error");
+    assert!(bench.outputs().is_empty());
+}
+
+#[tokio::test]
+async fn endless_pages_are_given_up() {
+    let endless = || async {
+        let zeros =
+            stream::repeat_with(|| Ok::<_, std::io::Error>(Bytes::from(vec![b' '; 1 << 20])));
+        let body = Body::from_stream(zeros);
+        Response::builder()
+            .header("content-type", "text/html")
+            .body(body)
+            .unwrap()
+    };
+    let mut bench = Bench::new(Router::new().route("/story", get(endless))).await;
+    bench.state.public_web = Web::unrestricted();
+    let error = bench.run("/story").await.error.unwrap();
+    assert!(error.contains("너무 큽니다"), "{error}");
 }
 
 /// Sends some data and then nothing more.

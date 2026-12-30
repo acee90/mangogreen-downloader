@@ -67,9 +67,14 @@ impl Web {
         }
     }
 
+    /// Whether the address itself is fine. Its name may still turn out to be an internal one.
+    pub fn allows(&self, url: &Url) -> bool {
+        !self.guard.as_ref().is_some_and(|guard| guard.refuses(url))
+    }
+
     pub fn request(&self, method: Method, url: &Url) -> Result<RequestBuilder, InternalAddress> {
         // An IP address in the URL never reaches the resolver.
-        if self.guard.as_ref().is_some_and(|guard| guard.refuses(url)) {
+        if !self.allows(url) {
             return Err(InternalAddress);
         }
         Ok(self.client.request(method, url.clone()))

@@ -90,7 +90,11 @@ use_new_folder() {
 
 setup() {
   need_docker
-  touch .env
+  # 설명이 든 예시로 시작합니다. 비밀번호를 적을 수 있으므로 나만 읽게 합니다.
+  if [[ ! -s .env ]]; then
+    cp .env.example .env
+    chmod 600 .env
+  fi
   # 받은 파일이 이 사용자의 것이 되게 합니다. 이미 정한 값은 바꾸지 않습니다.
   if [[ "$(id -u)" != 0 && "$(id -u):$(id -g)" != 1000:1000 ]] && ! grep -q '^PUID=' .env; then
     [[ -z "$(tail -c 1 .env)" ]] || echo >>.env

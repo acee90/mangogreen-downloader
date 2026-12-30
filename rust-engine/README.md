@@ -6,12 +6,32 @@ Python/`yt-dlp` 없이 동작하는 초경량 다운로드 엔진입니다. 실�
 
 ## 빌드 및 실행
 
+보통은 저장소 루트의 `./mangogreen setup`으로 Docker에 설치합니다. 아래는 Docker 없이 실행하거나 개발할 때 씁니다.
+
 ```bash
 cd rust-engine
 cargo build --release
 ./build-ffmpeg.sh        # 시스템 ffmpeg을 쓴다면 생략 가능
 ./start-rust-engine.sh
 ```
+
+## 환경 변수
+
+| 변수 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `HOST` | `127.0.0.1` | 엔진 바인딩 호스트 |
+| `PORT` | `8081` | 엔진 리스닝 포트 |
+| `DOWNLOAD_DIR` | `~/Downloads/mangogreen` | 다운로드 파일 저장 경로 |
+| `DOWNLOAD_DIR_FIXED` | (없음) | `true`면 화면에서 저장 폴더를 바꿀 수 없음. Docker 이미지의 기본값 |
+| `HOST_DOWNLOAD_DIR` | (없음) | 화면에 표시할 저장 폴더의 실제 경로. `compose.yaml`이 `MANGOGREEN_DIR` 값으로 채움 |
+| `STATE_DIR` | `$DOWNLOAD_DIR/.metube` | 기록(`rust_history.json`)·설정(`rust_settings.json`)·임시 세그먼트 경로 |
+| `FIREFOX_DIR` | (자동) | 쿠키를 읽을 Firefox 폴더. 비워 두면 일반, Snap, Flatpak 설치 위치에서 최근에 쓴 프로필을 찾음. `HOST`나 `CORS_ALLOWED_ORIGINS`로 다른 곳에서도 접속할 수 있게 한 엔진에서는 이 값을 지정해야만 쿠키를 쓸 수 있는데, **접속할 수 있는 누구나 내 로그인으로 받을 수 있게 되므로** 권장하지 않음 |
+| `MAX_CONCURRENT_DOWNLOADS` | `3` | 동시 다운로드 작업 수 (`1`~`10`) |
+| `HLS_CONCURRENCY` | `8` | HLS 세그먼트 병렬 다운로드 스레드 수 (`1`~`32`) |
+| `MANGOGREEN_PASSWORD` | (없음) | 로그인을 요구함. 8자 이상 |
+| `CORS_ALLOWED_ORIGINS` | (없음) | 엔진을 호출할 수 있는 다른 웹사이트의 Origin 목록(쉼표로 구분). 엔진 화면과 브라우저 확장은 항상 허용되며, 도메인 이름(리버스 프록시 등)으로 접속할 때도 그 주소를 등록해야 함. `*`는 모든 웹사이트를 허용하므로 권장하지 않음 |
+
+Docker로 설치했다면 이 값 대신 저장소 루트의 `.env`를 씁니다([예시](../.env.example)).
 
 ## ffmpeg
 
@@ -20,10 +40,6 @@ HLS와 DASH 조각이나 따로 받은 영상과 음성을 MP4, WebM, M4A로 합
 엔진은 `mangogreen-ffmpeg`을 먼저 쓰고, 없거나 처리하지 못하는 코덱이면 시스템 `ffmpeg`을 시도합니다. 오디오는 재인코딩하지 않고 그대로 추출합니다. 단, 원본이 MP3처럼 M4A에 담을 수 없는 코덱이면 시스템 `ffmpeg`으로 AAC 변환하며, 없으면 실패합니다.
 
 바이너리를 배포할 때는 `mangogreen-ffmpeg.LICENSE`(LGPL 2.1)를 함께 넣고, 스크립트에 적힌 버전의 FFmpeg 소스도 제공해야 합니다.
-
-## Firefox 연동
-
-엔진 바이너리가 Firefox Native Messaging 호스트(`org.metube.engine`)를 겸합니다. 저장소 루트의 `install-desktop-app.sh`로 등록합니다.
 
 ## 지원 기능
 * **HLS (`.m3u8`):** 마스터/미디어 플레이리스트 파싱, 화질 선택(`best`/`1080`/`720`/`480`/`worst`), 멀티스레드 세그먼트 병렬 다운로드(기본 8스레드, `HLS_CONCURRENCY`로 조정), AES-128-CBC 복호화, `#EXT-X-MAP`(fMP4)과 `#EXT-X-BYTERANGE` 지원, 별도 오디오 트랙 병합, `ffmpeg` 무손실 병합

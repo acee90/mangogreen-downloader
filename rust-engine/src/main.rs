@@ -3,7 +3,6 @@ mod cli;
 mod downloader;
 mod firefox;
 mod models;
-mod native_host;
 mod net;
 mod server;
 
@@ -15,13 +14,6 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
-    if native_host::is_native_host_call(std::env::args().nth(1).as_deref()) {
-        // stdout carries the protocol here, so logging stays off.
-        if native_host::run().await.is_err() {
-            std::process::exit(1);
-        }
-        return;
-    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = cli::run(&args).await {
         std::process::exit(code);

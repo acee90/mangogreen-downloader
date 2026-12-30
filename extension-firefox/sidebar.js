@@ -20,9 +20,6 @@
   const engineLoginForm = document.getElementById('engineLoginForm');
   const enginePasswordInput = document.getElementById('enginePasswordInput');
   const checkHealthBtn = document.getElementById('checkHealthBtn');
-  const localEngineSettings = document.getElementById('localEngineSettings');
-  const engineLimit = document.getElementById('engineLimit');
-  const engineSettingsStatus = document.getElementById('engineSettingsStatus');
   const qualitySelect = document.getElementById('qualitySelect');
   const formatSelect = document.getElementById('formatSelect');
   const prefixCheckbox = document.getElementById('prefixCheckbox');
@@ -48,8 +45,6 @@
   let downloadListServer = null;
   let downloadNodes = new Map();
   const pendingDownloadActions = new Set();
-  let engineSettingsRequest = 0;
-  let lastEngineSettings = null;
 
   const thumbCache = new Map();
   const cardRefs = new Map();
@@ -77,50 +72,12 @@
   }
 
   function applySettingsToForm(settings) {
-    const previousServer = currentSettings.serverUrl;
     currentSettings = Object.assign({}, MediaMatcher.DEFAULT_SETTINGS, settings || {});
     serverUrlInput.value = currentSettings.serverUrl;
     qualitySelect.value = currentSettings.quality;
     formatSelect.value = currentSettings.format;
     prefixCheckbox.checked = Boolean(currentSettings.usePageTitlePrefix);
     autoThumbnailsCheckbox.checked = currentSettings.autoThumbnails !== false;
-    if (previousServer !== currentSettings.serverUrl) {
-      updateEngineSettings();
-    }
-  }
-
-  function showEngineSettings(settings) {
-    const limits = new Set([1, 2, 3, 4, 5, settings.max_concurrent_downloads]);
-    engineLimit.replaceChildren(...Array.from(limits, (value) => new Option(`${value}개`, String(value))));
-    engineLimit.value = String(settings.max_concurrent_downloads);
-  }
-
-  async function updateEngineSettings(change) {
-    const request = ++engineSettingsRequest;
-    const visible = !settingsDrawer.classList.contains('hidden') && MediaMatcher.isLocalEngine(currentSettings.serverUrl);
-    localEngineSettings.classList.toggle('hidden', !visible);
-    if (!visible) return;
-    localEngineSettings.disabled = true;
-    engineSettingsStatus.textContent = '';
-    try {
-      const message = change ? { action: 'setSetting', ...change } : { action: 'getSettings' };
-      const reply = await browser.runtime.sendNativeMessage('org.metube.engine', message);
-      if (request !== engineSettingsRequest) return;
-      if (!reply?.ok) throw new Error(reply?.error);
-      lastEngineSettings = reply.settings;
-      showEngineSettings(lastEngineSettings);
-      localEngineSettings.disabled = false;
-    } catch {
-      if (request !== engineSettingsRequest) return;
-      // Without the desktop helper, as with Docker, the engine's web page has these settings.
-      if (!lastEngineSettings) {
-        localEngineSettings.classList.add('hidden');
-        return;
-      }
-      showEngineSettings(lastEngineSettings);
-      localEngineSettings.disabled = false;
-      engineSettingsStatus.textContent = change ? '설정을 저장하지 못했습니다. 웹 화면의 설정에서 바꿔 보세요.' : '설정을 불러오지 못했습니다.';
-    }
   }
 
   async function saveSettingsFromForm() {
@@ -149,7 +106,7 @@
     healthBadge.title = '';
     if (res?.code === 'LOCAL_OFFLINE') {
       healthBadge.className = 'health-badge';
-      healthBadge.textContent = '요청 대기';
+      healthBadge.textContent = '꺼져 있음';
       return;
     }
     if (res?.code === 'LOGIN_REQUIRED') {
@@ -170,7 +127,7 @@
     if (serverUrl === currentSettings.serverUrl) {
       showHealth(res);
     }
-    return Boolean(res && res.ok);
+    return res;
   }
 
   function buildErrorMessage(res) {
@@ -1016,15 +973,7 @@
         : String(done.length);
       tabDownloadsBtn.textContent = offline ? '다운로드 현황' : `다운로드 현황 (${count})`;
       if (offline) {
-        addText('notice', 'empty-state', '엔진이 꺼져 있습니다. 엔진을 켜면 다운로드 현황이 나옵니다.');
-        const load = downloadNodes.get('load') || {
-          node: createDownloadActionButton('완료 기록 불러오기', async () => {
-            if (await prepareEngine()) {
-              await refreshDownloads();
-            }
-          }),
-        };
-        next.set('load', load);
+        addText('notice', 'empty-state', buildErrorMessage(res));
       } else if (!running.length && !waiting.length && !done.length) {
         addText('notice', 'empty-state', '진행 중이거나 완료된 다운로드가 없습니다.');
       }
@@ -1073,19 +1022,6 @@
     renderDownloadsView(res, serverUrl);
   }
 
-  async function prepareEngine() {
-    const serverUrl = currentSettings.serverUrl;
-    const res = await browser.runtime.sendMessage({ type: 'prepareEngine', serverUrl });
-    if (serverUrl !== currentSettings.serverUrl) {
-      return false;
-    }
-    if (!res?.ok) {
-      showAlert(buildErrorMessage(res), false);
-      return false;
-    }
-    return true;
-  }
-
   async function loadTabState(tab) {
     activeTab = tab || null;
     if (!activeTab) {
@@ -1112,16 +1048,7 @@
   async function init() {
     const tabs = await browser.tabs.query({ active: true, currentWindow: true });
     await loadTabState(tabs[0] || null);
-    let ok = await refreshHealth();
-    if (!ok) {
-      const started = await browser.runtime.sendMessage({
-        type: 'prepareEngine',
-        serverUrl: currentSettings.serverUrl,
-      }).catch(() => null);
-      if (started && started.ok) {
-        ok = await refreshHealth();
-      }
-    }
+    await refreshHealth();
     await refreshDownloads();
     historyPollTimer = setInterval(refreshDownloads, HISTORY_POLL_MS);
   }
@@ -1172,10 +1099,6 @@
   settingsBtn.addEventListener('click', () => {
     const closed = settingsDrawer.classList.toggle('hidden');
     settingsBtn.setAttribute('aria-expanded', String(!closed));
-    updateEngineSettings();
-  });
-  engineLimit.addEventListener('change', () => {
-    updateEngineSettings({ key: 'max_concurrent_downloads', value: Number(engineLimit.value) });
   });
 
   clearBtn.addEventListener('click', async () => {
@@ -1193,16 +1116,13 @@
 
   checkHealthBtn.addEventListener('click', async () => {
     await saveSettingsFromForm();
-    if (!await prepareEngine()) {
-      return;
-    }
-    const ok = await refreshHealth();
-    if (ok) {
+    const res = await refreshHealth();
+    if (res?.ok) {
       showAlert('엔진 연결에 성공했습니다.', true);
     } else if (!engineLoginForm.classList.contains('hidden')) {
       enginePasswordInput.focus();
     } else {
-      showAlert(`엔진(${currentSettings.serverUrl})에 연결할 수 없습니다.`, false);
+      showAlert(buildErrorMessage(res), false);
     }
   });
 
@@ -1220,10 +1140,7 @@
     }
   });
 
-  serverUrlInput.addEventListener('change', async () => {
-    await saveSettingsFromForm();
-    updateEngineSettings();
-  });
+  serverUrlInput.addEventListener('change', saveSettingsFromForm);
   qualitySelect.addEventListener('change', saveSettingsFromForm);
   formatSelect.addEventListener('change', saveSettingsFromForm);
   prefixCheckbox.addEventListener('change', saveSettingsFromForm);
@@ -1253,9 +1170,6 @@
   });
 
   openEngineBtn.addEventListener('click', async () => {
-    if (!await prepareEngine()) {
-      return;
-    }
     const base = MediaMatcher.normalizeServerUrl(currentSettings.serverUrl);
     await browser.tabs.create({ url: base });
   });

@@ -1,5 +1,5 @@
 # 저장소 루트에서 실행: docker compose up -d
-# 값을 바꾸려면 이 파일 대신 같은 폴더의 .env에 적으세요. 예: MANGOGREEN_DIR=/data/videos
+# 값을 바꾸려면 이 파일 대신 같은 폴더의 .env에 적으세요. 설명이 있는 예시: .env.example
 # 예전 이름인 METUBE_DIR, METUBE_PORT, METUBE_BIND도 계속 읽습니다.
 services:
   downloader:

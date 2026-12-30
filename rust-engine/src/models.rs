@@ -3,10 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::{RwLock, watch};
+use tokio::sync::RwLock;
 use url::Url;
 
-use crate::downloader::JobLimiter;
+use crate::downloader::{JobControl, JobLimiter, Throttle};
 use crate::firefox::{CookieError, Jar};
 use crate::net::Web;
 
@@ -17,6 +17,8 @@ pub struct Config {
     pub download_dir: PathBuf,
     /// Always use `download_dir`: in a container, only the mounted folder outlives it.
     pub download_dir_fixed: bool,
+    /// What the user calls `download_dir` outside the container. Only for display.
+    pub host_download_dir: Option<String>,
     pub state_dir: PathBuf,
     pub cors_allowed_origins: String,
     /// Whether the setting `firefox_cookies` may be used. Without a password, everyone who can
@@ -50,6 +52,10 @@ impl Config {
 
         let download_dir_fixed =
             std::env::var("DOWNLOAD_DIR_FIXED").is_ok_and(|v| matches!(v.trim(), "1" | "true"));
+
+        let host_download_dir = std::env::var("HOST_DOWNLOAD_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
 
         let state_dir = std::env::var("STATE_DIR")
             .ok()
@@ -92,6 +98,7 @@ impl Config {
             port,
             download_dir,
             download_dir_fixed,
+            host_download_dir,
             state_dir,
             cors_allowed_origins,
             firefox_allowed,
@@ -130,6 +137,11 @@ fn default_quality() -> String {
 }
 fn default_format() -> String {
     "any".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JobRequest {
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,6 +207,16 @@ pub struct RuntimeSettings {
     /// Whether downloads that need a login may use the one in Firefox.
     #[serde(default)]
     pub firefox_cookies: bool,
+    /// For all downloads together, in KB/s. 0 means no limit.
+    #[serde(default)]
+    pub speed_limit_kbps: u64,
+}
+
+/// Slower connections are often given up by the server.
+pub const MIN_SPEED_LIMIT_KBPS: u64 = 50;
+
+pub fn is_speed_limit(kbps: u64) -> bool {
+    kbps == 0 || (MIN_SPEED_LIMIT_KBPS..=1_000_000).contains(&kbps)
 }
 
 #[derive(Debug, Deserialize)]
@@ -204,6 +226,7 @@ pub struct UpdateSettingsRequest {
     pub hls_concurrency: Option<usize>,
     pub done_retention_mode: Option<String>,
     pub firefox_cookies: Option<bool>,
+    pub speed_limit_kbps: Option<u64>,
 }
 
 impl RuntimeSettings {
@@ -214,6 +237,7 @@ impl RuntimeSettings {
             hls_concurrency: config.hls_concurrency,
             done_retention_mode: "keep".to_string(),
             firefox_cookies: false,
+            speed_limit_kbps: 0,
         }
     }
 
@@ -255,7 +279,7 @@ pub struct HistoryResponse {
 pub struct QueueStore {
     pub queue: HashMap<String, DownloadEntry>,
     pub done: HashMap<String, DownloadEntry>,
-    pub cancel_txs: HashMap<String, watch::Sender<bool>>,
+    pub jobs: HashMap<String, JobControl>,
 }
 
 #[derive(Clone)]
@@ -269,6 +293,7 @@ pub struct AppState {
     /// Replaced in tests.
     pub firefox_cookies: fn(&Url) -> Result<Jar, CookieError>,
     pub limiter: JobLimiter,
+    pub throttle: Throttle,
     pub settings: Arc<RwLock<RuntimeSettings>>,
     pub store: Arc<RwLock<QueueStore>>,
 }
@@ -281,6 +306,7 @@ impl AppState {
 
         Self {
             limiter: JobLimiter::new(max_concurrent),
+            throttle: Throttle::new(settings.speed_limit_kbps),
             settings: Arc::new(RwLock::new(settings)),
             config,
             web: Web::unrestricted(),
@@ -290,7 +316,7 @@ impl AppState {
             store: Arc::new(RwLock::new(QueueStore {
                 queue: HashMap::new(),
                 done,
-                cancel_txs: HashMap::new(),
+                jobs: HashMap::new(),
             })),
         }
     }
@@ -347,6 +373,9 @@ pub fn load_runtime_settings(config: &Config) -> RuntimeSettings {
     }
     if let Some(mode) = normalize_retention_mode(&saved.done_retention_mode) {
         settings.done_retention_mode = mode.to_string();
+    }
+    if is_speed_limit(saved.speed_limit_kbps) {
+        settings.speed_limit_kbps = saved.speed_limit_kbps;
     }
     settings.firefox_cookies = saved.firefox_cookies && config.firefox_allowed;
     settings

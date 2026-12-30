@@ -1,7 +1,11 @@
 use mangogreen_extractor::MediaInfo;
-use std::time::Instant;
+use tokio::sync::watch;
 
+use super::control::{Clock, Gate, wait_open};
 use crate::models::AppState;
+
+/// The status of an entry whose job waits for the user.
+pub const PAUSED: &str = "paused";
 
 /// One change to a queue entry. `None` leaves the old value, except for speed and ETA,
 /// which are cleared.
@@ -21,6 +25,7 @@ pub struct Progress<'a> {
     pub state: &'a AppState,
     /// The URL that was added, which identifies the entry.
     pub id: &'a str,
+    gate: &'a watch::Receiver<Gate>,
     share: Share,
 }
 
@@ -35,13 +40,33 @@ struct Share {
 }
 
 impl<'a> Progress<'a> {
-    pub fn new(state: &'a AppState, id: &'a str) -> Self {
+    pub fn new(state: &'a AppState, id: &'a str, gate: &'a watch::Receiver<Gate>) -> Self {
         let share = Share {
             from: 0.0,
             to: 1.0,
             before: 0,
         };
-        Self { state, id, share }
+        Self {
+            state,
+            id,
+            gate,
+            share,
+        }
+    }
+
+    /// Waits while the job is paused.
+    pub async fn ready(&self) {
+        wait_open(self.gate).await;
+    }
+
+    /// Called for all received media data: waits as the speed limit and a pause demand.
+    pub async fn received(&self, bytes: usize) {
+        self.state.throttle.received(bytes).await;
+        self.ready().await;
+    }
+
+    pub fn clock(&self) -> Clock<'a> {
+        Clock::start(self.gate)
     }
 
     /// Reports on one file as a part of the whole job.
@@ -60,9 +85,13 @@ impl<'a> Progress<'a> {
         let Some(entry) = guard.queue.get_mut(self.id) else {
             return;
         };
-        entry.status = status.to_string();
-        entry.speed = update.speed;
-        entry.eta = update.eta;
+        // What was under way when the user paused still arrives.
+        let paused = entry.status == PAUSED;
+        if !paused {
+            entry.status = status.to_string();
+            entry.speed = update.speed;
+            entry.eta = update.eta;
+        }
         if update.percent.is_some() {
             entry.percent = update.percent;
         }
@@ -73,7 +102,7 @@ impl<'a> Progress<'a> {
             entry.estimated_size = update.total;
             entry.size = update.total;
         }
-        if let Some(msg) = update.msg {
+        if let Some(msg) = update.msg.filter(|_| !paused) {
             entry.msg = Some(msg.to_string());
         }
     }
@@ -115,11 +144,6 @@ impl Share {
             ..update
         }
     }
-}
-
-/// Average speed since the start, per second.
-pub fn rate(amount: u64, since: Instant) -> f64 {
-    amount as f64 / since.elapsed().as_secs_f64().max(0.001)
 }
 
 #[cfg(test)]

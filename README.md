@@ -106,6 +106,25 @@ docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸�
 | `COMPOSE_FILE` | `compose.yaml` | `compose.yaml:compose.firefox.yaml`이면 설정 화면의 "Firefox 쿠키 사용"을 쓸 수 있음. **컨테이너에 Firefox 프로필(모든 사이트의 쿠키와 저장된 비밀번호 파일)이 보이므로 `MANGOGREEN_BIND`를 바꾸지 않았을 때만 쓰세요** |
 | `FIREFOX_DIR` | `~/.mozilla/firefox` | 위 설정에서 연결할 Firefox 폴더. Snap은 `~/snap/firefox/common/.mozilla/firefox`, 새로 설치한 Firefox 147 이상은 `~/.config/mozilla/firefox` |
 
+#### 로그인이 필요한 영상은 Firefox 확장으로
+
+주소만으로 안 받아지거나 로그인해야 보이는 영상은 Firefox 쿠키 설정보다 [확장](extension-firefox)을 권합니다. 재생 중인 영상을 찾아 로그인 정보와 함께 엔진으로 보냅니다. 설치 방법은 웹 화면의 **Firefox 확장** 탭에 있습니다. 컨테이너가 켜져 있으면 데스크톱 앱 등록(`install-desktop-app.sh`)은 필요 없습니다.
+
+#### 저장 폴더 바꾸기
+
+`.env`에 전체 경로를 적고 `docker compose up -d`를 다시 실행합니다. 웹 화면에서는 바꿀 수 없습니다.
+
+```bash
+MANGOGREEN_DIR="/home/me/Videos/mangogreen"
+```
+
+- 받은 파일은 옮겨지지 않습니다. 기록과 설정은 저장 폴더 안의 `.metube`에 있으므로, 이어서 쓰려면 이 폴더도 새 위치로 복사하세요.
+- **외장·추가 디스크는 부팅할 때 연결되도록 설정한 뒤 쓰세요.** `/media`나 `/run/media` 아래의 디스크는 보통 로그인한 뒤에 연결됩니다. 컨테이너가 먼저 켜지면 Docker가 그 자리에 빈 폴더를 만들어 파일이 다른 디스크에 저장되고, `/run/media`라면 재부팅할 때 사라집니다. `/etc/fstab`에 고정 경로로 등록하고, 디스크보다 먼저 켜지지 않도록 `x-systemd.before=docker.service` 옵션을 넣으세요. UUID는 `lsblk -f`로 확인합니다.
+
+```text
+UUID=<디스크 UUID> /mnt/data ext4 defaults,nofail,x-systemd.before=docker.service 0 2
+```
+
 데스크톱 앱으로 켠 엔진이 있으면 같은 포트를 쓰므로 먼저 종료하세요. 이름을 바꾸기 전(`metube-engine`)에 켠 컨테이너가 있으면 한 번은 `docker compose up -d --build --remove-orphans`로 업데이트하세요. `.env`의 `METUBE_*` 값은 계속 쓸 수 있습니다.
 
 ---
@@ -118,6 +137,7 @@ docker compose up -d            # 처음 한 번은 빌드하느라 몇 분 걸�
 | `PORT` | `8081` | 엔진 리스닝 포트 |
 | `DOWNLOAD_DIR` | `~/Downloads/metube` | 다운로드 파일 저장 경로 |
 | `DOWNLOAD_DIR_FIXED` | (없음) | `true`면 화면에서 저장 폴더를 바꿀 수 없음. Docker 이미지의 기본값 |
+| `HOST_DOWNLOAD_DIR` | (없음) | 화면에 표시할 저장 폴더의 실제 경로. `compose.yaml`이 `MANGOGREEN_DIR` 값으로 채움 |
 | `STATE_DIR` | `$DOWNLOAD_DIR/.metube` | 기록(`rust_history.json`)·설정(`rust_settings.json`)·임시 세그먼트 경로 |
 | `FIREFOX_DIR` | (자동) | 쿠키를 읽을 Firefox 폴더. 비워 두면 일반, Snap, Flatpak 설치 위치에서 최근에 쓴 프로필을 찾음. `HOST`나 `CORS_ALLOWED_ORIGINS`로 다른 곳에서도 접속할 수 있게 한 엔진에서는 이 값을 지정해야만 쿠키를 쓸 수 있는데, **접속할 수 있는 누구나 내 로그인으로 받을 수 있게 되므로** 권장하지 않음 |
 | `MAX_CONCURRENT_DOWNLOADS` | `3` | 동시 다운로드 작업 수 (`1`~`10`) |

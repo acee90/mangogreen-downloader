@@ -95,6 +95,8 @@ fn rank(format: &Format) -> impl Ord + use<> {
     let codec = match &format.video {
         Codec::Known(c) if c.starts_with("avc") => 4,
         Codec::Unknown => 3,
+        // Profile 2 is HDR, which looks pale on most screens.
+        Codec::Known(c) if c.starts_with("vp9.2") || c.starts_with("vp09.02") => 0,
         Codec::Known(c) if c.starts_with("vp") => 2,
         Codec::Known(c) if c.starts_with("av01") => 1,
         _ => 0,

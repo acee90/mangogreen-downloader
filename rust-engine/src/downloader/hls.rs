@@ -175,7 +175,7 @@ pub(super) async fn download_tracks(
                 let size = data.len() as u64;
                 let bytes = bytes.fetch_add(size, Ordering::Relaxed) + size;
                 let done = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if done == 1 || done.is_multiple_of(4) || done == total {
+                if total <= 200 || done == 1 || done.is_multiple_of(4) || done == total {
                     progress
                         .report(
                             "downloading",

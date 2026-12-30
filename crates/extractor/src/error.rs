@@ -1,0 +1,52 @@
+use std::fmt;
+
+/// Why no media was found. The text is for logs; the engine words its own messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtractError {
+    /// The site is known, but not this kind of page or stream.
+    Unsupported(String),
+    LoginRequired,
+    GeoRestricted,
+    /// Deleted, or never there.
+    NotFound,
+    /// Any other error status.
+    Http(u16),
+    Network(String),
+    /// The answer does not look as expected, usually because the site changed. Names what is
+    /// missing.
+    SiteChanged(String),
+}
+
+pub type Result<T> = std::result::Result<T, ExtractError>;
+
+impl ExtractError {
+    /// For use with `ok_or_else` on data that the site is expected to send.
+    pub fn missing(what: &str) -> Self {
+        Self::SiteChanged(format!("{what} not found"))
+    }
+
+    pub(crate) fn from_status(status: u16) -> Self {
+        match status {
+            401 => Self::LoginRequired,
+            404 | 410 => Self::NotFound,
+            451 => Self::GeoRestricted,
+            _ => Self::Http(status),
+        }
+    }
+}
+
+impl fmt::Display for ExtractError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported(what) => write!(f, "not supported: {what}"),
+            Self::LoginRequired => f.write_str("login required"),
+            Self::GeoRestricted => f.write_str("not available in this region"),
+            Self::NotFound => f.write_str("media not found"),
+            Self::Http(status) => write!(f, "HTTP {status}"),
+            Self::Network(e) => write!(f, "network error: {e}"),
+            Self::SiteChanged(what) => write!(f, "unexpected answer from the site: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for ExtractError {}

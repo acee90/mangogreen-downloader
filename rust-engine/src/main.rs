@@ -1,5 +1,4 @@
 mod downloader;
-mod hls;
 mod models;
 mod native_host;
 mod server;

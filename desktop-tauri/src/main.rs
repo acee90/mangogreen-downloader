@@ -21,30 +21,16 @@ fn is_engine_listening() -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
 }
 
+/// Looks beside this app (installed layout), then in the repository's build output.
 fn find_engine_binary() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(repo_root) = exe
-            .parent()
-            .and_then(|p| p.parent())
-            .and_then(|p| p.parent())
-            .and_then(|p| p.parent())
-        {
-            let candidate = repo_root
-                .join("rust-engine")
-                .join("target")
-                .join("release")
-                .join("metube-rust-engine");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    let fallback = PathBuf::from("/home/junhee/projects/video-downloader/rust-engine/target/release/metube-rust-engine");
-    if fallback.is_file() {
-        Some(fallback)
-    } else {
-        None
-    }
+    let exe = std::env::current_exe().ok()?;
+    let beside = exe.with_file_name("metube-rust-engine");
+    // <repo>/desktop-tauri/target/release/metube-desktop
+    let in_repo = exe
+        .ancestors()
+        .nth(4)
+        .map(|repo| repo.join("rust-engine/target/release/metube-rust-engine"));
+    std::iter::once(beside).chain(in_repo).find(|p| p.is_file())
 }
 
 fn ensure_engine_running() {
@@ -102,11 +88,9 @@ fn libc_setsid() -> i32 {
 }
 
 fn stop_background_engine() {
-    for pattern in ["metube-rust-engine", "app/main.py"] {
-        let _ = Command::new("pkill")
-            .args(["-TERM", "-f", pattern])
-            .status();
-    }
+    let _ = Command::new("pkill")
+        .args(["-TERM", "-f", "metube-rust-engine"])
+        .status();
 }
 
 fn open_download_folder() {

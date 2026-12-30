@@ -39,6 +39,7 @@ impl Bench {
             host: String::new(),
             port: 0,
             download_dir: root.join("out"),
+            download_dir_fixed: false,
             state_dir: root.join("state"),
             cors_allowed_origins: String::new(),
             max_concurrent_downloads: 3,

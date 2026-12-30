@@ -1,5 +1,4 @@
-# Rust 엔진 이미지. 저장소 루트에서 빌드합니다:
-#   docker build -f rust-engine/Dockerfile -t metube-engine .
+# Rust 엔진 이미지. 저장소 루트의 compose.yaml로 빌드하고 실행합니다: docker compose up -d
 
 # .github/workflows/rust.yml의 RUST_VERSION과 맞춥니다.
 FROM rust:1.100.1-alpine AS ffmpeg
@@ -24,6 +23,7 @@ COPY rust-engine/docker-entrypoint.sh /usr/local/bin/
 ENV HOST=0.0.0.0 \
     PORT=8081 \
     DOWNLOAD_DIR=/downloads \
+    DOWNLOAD_DIR_FIXED=true \
     STATE_DIR=/downloads/.metube \
     PUID=1000 \
     PGID=1000
